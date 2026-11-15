@@ -1,20 +1,20 @@
-"""Application entry point."""
+"""Application: single instance, browser bridge, download manager, tray and timers."""
 
+import getpass
+import hashlib
+import json
 import os
 import sys
 
-import gi
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
-
-from . import APP_ID, APP_NAME, VERSION  # noqa: E402
-from .config import Settings  # noqa: E402
-from .manager import DownloadManager  # noqa: E402
-from .server import Bridge  # noqa: E402
-
-PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from . import APP_ID, APP_NAME, VERSION, platform
+from .config import DATA_DIR, Settings
+from .manager import DownloadManager
+from .qt import icons, tasks, theme
+from .server import Bridge
 
 
 def headers_from(data, cookies=False):
@@ -28,201 +28,277 @@ def headers_from(data, cookies=False):
     return h
 
 
-class RapidGetApp(Adw.Application):
-    def __init__(self):
-        super().__init__(application_id=APP_ID,
-                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+def _instance_name():
+    # Tied to the data folder, so test instances with their own XDG dirs don't
+    # forward to the user's real instance.
+    digest = hashlib.sha1(str(DATA_DIR).encode()).hexdigest()[:10]
+    return f"rapidget-{getpass.getuser()}-{digest}"
+
+
+class RapidGetApp(QApplication):
+    # Both come from worker threads; Qt queues them to the UI thread.
+    bridge_request = Signal(str, object)
+    manager_changed = Signal(str, object)
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self.setApplicationName(APP_NAME)
+        self.setApplicationVersion(VERSION)
+        self.setDesktopFileName(APP_ID)
+        self.setWindowIcon(icons.app_icon())
+        self.setQuitOnLastWindowClosed(False)
+        self.setStyle("Fusion")
+        theme.apply(self)
+        self.styleHints().colorSchemeChanged.connect(lambda *_: theme.apply(self))
+        tasks.init()
+
         self.window = None
         self.settings = None
         self.manager = None
         self.bridge = None
+        self.tray = None
+        self.popups = set()
+        self._dialogs = {}
+        self.quitting = False
         self._told_background = False
-    def do_startup(self):
-        Adw.Application.do_startup(self)
-        icon_dir = os.path.join(PROJECT_DIR, "data", "icons")
-        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-        theme.add_search_path(icon_dir)
-        GLib.set_application_name(APP_NAME)
+        self._told_old_extension = False
+        self._ticks = 0
 
+    def forward_to_running(self, args):
+        """Hand args to an already running instance. True if one was found."""
+        sock = QLocalSocket()
+        sock.connectToServer(_instance_name())
+        if not sock.waitForConnected(1000):
+            return False
+        sock.write(json.dumps(args).encode())
+        sock.waitForBytesWritten(1000)
+        sock.disconnectFromServer()
+        return True
+
+    def start(self, args):
+        self._listen()
         self.settings = Settings()
         self.manager = DownloadManager(self.settings)
-        self.manager.listeners.append(self._on_manager_event_thread)
-        self.bridge = Bridge(self.settings, self._on_bridge_thread)
+        self.manager_changed.connect(self._on_manager_event)
+        self.manager.listeners.append(self.manager_changed.emit)
+        self.bridge_request.connect(self._on_bridge)
+        self.bridge = Bridge(self.settings, self.bridge_request.emit)
         self.bridge.start()
+        self._setup_tray()
+        self.aboutToQuit.connect(self._shutdown)
+        self.commitDataRequest.connect(lambda *_: setattr(self, "quitting", True))
 
-        for name, cb, accel in [
-            ("add-url", lambda *_: self.show_add_url(), "<Ctrl>n"),
-            ("preferences", lambda *_: self.show_preferences(), "<Ctrl>comma"),
-            ("extension-help", lambda *_: self.show_extension_help(), None),
-            ("about", lambda *_: self.show_about(), None),
-            ("clear-completed", lambda *_: self.manager.clear_completed(), None),
-            ("open-download-dir", lambda *_: self.open_path(self.settings["download_dir"]), None),
-            ("quit", lambda *_: self.really_quit(), "<Ctrl>q"),
-            ("show", lambda *_: self.present_window(), None),
-        ]:
-            act = Gio.SimpleAction.new(name, None)
-            act.connect("activate", cb)
-            self.add_action(act)
-            if accel:
-                self.set_accels_for_action(f"app.{name}", [accel])
-        for name, cb in [("open-item", self._open_item_action), ("folder-item", self._folder_item_action)]:
-            act = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
-            act.connect("activate", cb)
-            self.add_action(act)
-        self.set_accels_for_action("window.close", ["<Ctrl>w"])
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start()
+        self.handle_args(args)
 
-        self.hold()  # keep running in the background when the window is closed
-        GLib.timeout_add(500, self._tick)
+    def _listen(self):
+        name = _instance_name()
+        self.ipc = QLocalServer(self)
+        self.ipc.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        if not self.ipc.listen(name):
+            QLocalServer.removeServer(name)    # stale socket left by a crash
+            self.ipc.listen(name)
+        self.ipc.newConnection.connect(self._on_ipc)
 
-    def do_command_line(self, cmdline):
-        args = cmdline.get_arguments()[1:]
+    def _on_ipc(self):
+        while self.ipc.hasPendingConnections():
+            sock = self.ipc.nextPendingConnection()
+            buf = bytearray()
+
+            def read(sock=sock, buf=buf):
+                buf.extend(bytes(sock.readAll()))
+
+            def done(sock=sock, buf=buf):
+                read()
+                sock.deleteLater()
+                try:
+                    args = json.loads(buf.decode() or "[]")
+                except ValueError:
+                    return
+                self.handle_args([str(a) for a in args] if isinstance(args, list) else [])
+            sock.readyRead.connect(read)
+            sock.disconnected.connect(done)
+
+    def handle_args(self, args):
         urls = [a for a in args if a.startswith(("http://", "https://"))]
-        if "--background" not in args or urls:
+        for url in urls:
+            self.open_popup(url)
+        if not urls and "--background" not in args:
             self.present_window()
-        for u in urls:
-            self.show_add_url(u)
-        return 0
 
-    def do_shutdown(self):
-        if self.manager:
-            self.manager.shutdown()
-        if self.bridge:
-            self.bridge.stop()
-        Adw.Application.do_shutdown(self)
+    def _setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            platform.set_tray(None)
+            return
+        self.tray_menu = QMenu()
+        self.tray_menu.addAction("Show RapidGet", self.present_window)
+        self.tray_menu.addAction("Add URL...", self.show_add_url)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("Pause All", self.manager.pause_all)
+        self.tray_menu.addAction("Resume All", self.manager.resume_all)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("Quit", self.really_quit)
+        self.tray = QSystemTrayIcon(icons.app_icon(), self)
+        self.tray.setToolTip(APP_NAME)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+        platform.set_tray(self.tray)
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.present_window()
+
+    def _shutdown(self):
+        self.timer.stop()
+        if self.window:
+            self.window.save_geometry()
+        self.manager.shutdown()
+        self.bridge.stop()
+        self.ipc.close()
+        if self.tray:
+            self.tray.hide()
 
     def really_quit(self):
+        # Qt 6 asks every window to close on quit(); the main window only hides
+        # itself unless this is set.
+        self.quitting = True
         self.quit()
 
     def _tick(self):
         self.manager.tick()
-        if self.window and self.window.get_visible():
+        if self.window and self.window.isVisible():
             self.window.refresh()
-        self._save_counter = getattr(self, "_save_counter", 0) + 1
-        if self._save_counter % 4 == 0:
+        self._ticks += 1
+        if self._ticks % 2 == 0:
             try:
                 self.manager.save()
             except OSError:
                 pass
-        return True
+
     def present_window(self):
         if not self.window:
-            from .ui.window import MainWindow
+            from .qt.mainwindow import MainWindow
             self.window = MainWindow(self)
-            self.window.connect("close-request", self._on_close_request)
-        self.window.present()
+        if self.window.isMinimized():
+            self.window.showNormal()
+        self.window.show()
+        self.window.refresh()
+        QTimer.singleShot(80, lambda: platform.raise_window(self.window, keep_above=False))
         return self.window
 
-    def _on_close_request(self, win):
-        win.set_visible(False)
+    def on_main_window_hidden(self):
         if not self._told_background:
             self._told_background = True
-            n = Gio.Notification.new("RapidGet is still running")
-            n.set_body("Downloads and the browser button keep working. Use Quit in the menu to exit.")
-            self.send_notification("background", n)
-        return True
-    def _on_manager_event_thread(self, event, item):
-        GLib.idle_add(self._on_manager_event, event, item)
+            where = "the tray icon menu" if self.tray else "the File menu"
+            platform.notify("RapidGet is still running",
+                            f"Downloads and the browser button keep working. Use Quit in {where} to exit.",
+                            tag="background")
+
+    def toast(self, text):
+        if self.window and self.window.isVisible():
+            self.window.toast(text)
 
     def _on_manager_event(self, event, item):
         if self.window:
             self.window.on_manager_event(event, item)
-        if event == "finished" and self.settings["notify_on_complete"]:
-            n = Gio.Notification.new("Download complete")
-            n.set_body(item.display_name)
-            n.set_default_action_and_target("app.open-item", GLib.Variant("s", item.id))
-            n.add_button_with_target("Open", "app.open-item", GLib.Variant("s", item.id))
-            n.add_button_with_target("Show in Folder", "app.folder-item", GLib.Variant("s", item.id))
-            self.send_notification(f"done-{item.id}", n)
-        elif event == "changed" and item.status == "failed" and self.settings["notify_on_complete"]:
-            n = Gio.Notification.new("Download failed")
-            n.set_body(f"{item.display_name}\n{item.error or ''}")
-            n.set_default_action("app.show")
-            self.send_notification(f"fail-{item.id}", n)
-        return False
-
-    def _on_bridge_thread(self, kind, data):
-        GLib.idle_add(self._on_bridge, kind, data)
+        if not self.settings["notify_on_complete"]:
+            return
+        if event == "finished":
+            platform.notify("Download complete", item.display_name,
+                            on_click=lambda: self.open_file(item),
+                            buttons=[("Open", lambda: self.open_file(item)),
+                                     ("Show in Folder", lambda: self.show_in_folder(item))],
+                            tag=f"done-{item.id}")
+        elif event == "changed" and item.status == "failed":
+            platform.notify("Download failed", f"{item.display_name}\n{item.error or ''}",
+                            on_click=self.present_window, tag=f"fail-{item.id}")
 
     def _on_bridge(self, kind, data):
-        # Never bring up the main window here: GNOME won't raise a background
-        # app's window, but a brand-new popup window does come to the front.
-        from .ui.popup import DownloadPopup
+        # Never bring up the main window from here; only the popup comes to the front.
         headers = headers_from(data, cookies=(kind == "download"))
         if kind == "download":
             name = os.path.basename(data.get("filename") or "") or None
             if self.settings["confirm_downloads"]:
-                DownloadPopup(self, data["url"], kind="file", headers=headers,
-                              suggested_name=name).present()
+                self.open_popup(data["url"], kind="file", headers=headers, suggested_name=name)
             else:
-                self.manager.add_http(data["url"], headers=headers, suggested_name=name,
-                                      from_browser=True)
-                n = Gio.Notification.new("Download started")
-                n.set_body(name or data["url"])
-                n.set_default_action("app.show")
-                self.send_notification("started", n)
+                self.manager.add_http(data["url"], headers=headers, suggested_name=name, from_browser=True)
+                platform.notify("Download started", name or data["url"], on_click=self.present_window,
+                                tag="started")
         elif kind == "video":
-            if not data.get("ext") and not getattr(self, "_told_old_ext", False):
-                self._told_old_ext = True   # an old copy of the extension is still loaded
-                n = Gio.Notification.new("Reload the RapidGet browser extension")
-                n.set_body("Open chrome://extensions and click ↻ on RapidGet Integration.")
-                self.send_notification("old-extension", n)
-            DownloadPopup(self, data.get("pageUrl") or data["url"], kind="video", headers=headers,
-                          direct_src=data.get("src"), title_hint=data.get("title")).present()
-        return False
+            if not data.get("ext") and not self._told_old_extension:
+                self._told_old_extension = True   # an old copy of the extension is still loaded
+                platform.notify("Reload the RapidGet browser extension",
+                                "Open chrome://extensions and click the reload icon on RapidGet Integration.",
+                                tag="old-extension")
+            self.open_popup(data.get("pageUrl") or data["url"], kind="video", headers=headers,
+                            direct_src=data.get("src"), title_hint=data.get("title"))
+
+    def open_popup(self, url, **kw):
+        from .qt.popup import DownloadPopup
+        popup = DownloadPopup(self, url, **kw)
+        self.popups.add(popup)
+        popup.finished.connect(lambda *_: self.popups.discard(popup))
+        popup.show()
+        return popup
+
+    def _show_dialog(self, key, factory):
+        dlg = self._dialogs.get(key)
+        if dlg is None or not dlg.isVisible():
+            dlg = factory(self.present_window())
+            self._dialogs[key] = dlg
+            dlg.finished.connect(lambda *_: self._dialogs.pop(key, None))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
     def show_add_url(self, url=""):
-        from .ui.dialogs import AddUrlDialog
-        if url:      # link given (command line): go straight to the info window
-            from .ui.popup import DownloadPopup
-            DownloadPopup(self, url).present()
+        if url:
+            self.open_popup(url)
             return
-        AddUrlDialog(self).present(self.present_window())
+        from .qt.dialogs import AddUrlDialog
+        self._show_dialog("add", lambda parent: AddUrlDialog(self, parent))
 
     def show_preferences(self):
-        from .ui.dialogs import PreferencesDialog
-        PreferencesDialog(self).present(self.present_window())
+        from .qt.dialogs import PreferencesDialog
+        self._show_dialog("prefs", lambda parent: PreferencesDialog(self, parent))
 
     def show_extension_help(self):
-        from .ui.dialogs import ExtensionHelpDialog
-        ExtensionHelpDialog(self).present(self.present_window())
+        from .qt.dialogs import ExtensionHelpDialog
+        self._show_dialog("extension", lambda parent: ExtensionHelpDialog(self, parent))
 
     def show_about(self):
-        about = Adw.AboutDialog(
-            application_name=APP_NAME, application_icon="rapidget", version=VERSION,
-            developer_name="Hasnain Raza",
-            comments="Multi-connection download manager with video support for Ubuntu.",
-            license_type=Gtk.License.MIT_X11)
-        about.present(self.present_window())
-    def _find(self, item_id):
-        return next((i for i in self.manager.items if i.id == item_id), None)
+        from .qt.dialogs import AboutDialog
+        self._show_dialog("about", AboutDialog)
 
-    def _open_item_action(self, _a, param):
-        it = self._find(param.get_string())
-        if it:
-            self.open_file(it)
-
-    def _folder_item_action(self, _a, param):
-        it = self._find(param.get_string())
-        if it:
-            self.show_in_folder(it)
-
-    def open_path(self, path):
-        if path and os.path.exists(path):
-            Gtk.FileLauncher.new(Gio.File.new_for_path(path)).launch(self.window, None, None)
+    def open_download_dir(self):
+        path = self.settings["download_dir"]
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            pass
+        platform.open_file(path)
 
     def open_file(self, item):
         if item.path and os.path.exists(item.path):
-            self.open_path(item.path)
-        elif self.window:
-            self.window.toast("File not found. It may have been moved or deleted")
+            platform.open_file(item.path)
+        else:
+            self.toast("File not found. It may have been moved or deleted")
 
     def show_in_folder(self, item):
         if item.path and os.path.exists(item.path):
-            Gtk.FileLauncher.new(Gio.File.new_for_path(item.path)).open_containing_folder(
-                self.window, None, None)
+            platform.show_in_folder(item.path)
         elif item.directory and os.path.isdir(item.directory):
-            self.open_path(item.directory)
+            platform.open_file(item.directory)
 
 
 def main():
-    app = RapidGetApp()
-    return app.run(sys.argv)
+    app = RapidGetApp(sys.argv)
+    args = sys.argv[1:]
+    if app.forward_to_running(args):
+        return 0
+    app.start(args)
+    return app.exec()

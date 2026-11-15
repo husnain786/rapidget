@@ -1,8 +1,18 @@
+import os
 import sys
 
-from .ui.xraise import prefer_x11
 
-prefer_x11()   # must run before GTK loads
+def _choose_backend():
+    # GNOME won't let a background Wayland client raise its windows, so run on
+    # XWayland where the popup can be brought to the front (platform/linux.py).
+    if sys.platform == "win32" or os.environ.get("RAPIDGET_WAYLAND") == "1":
+        return
+    if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
+        if os.environ.get("QT_QPA_PLATFORM", "wayland").startswith("wayland"):
+            os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+
+_choose_backend()   # must run before Qt is imported
 
 from .app import main  # noqa: E402
 
