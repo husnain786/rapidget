@@ -200,7 +200,7 @@ class _Notifier(QObject):
         replaces = self._tags.get(tag, 0) if tag else 0
         hints = f"{{'desktop-entry': <{_gvariant_str(APP_ID)}>}}"
         args = ["call", "--session", "--dest", _NOTIFY_SERVICE, "--object-path", _NOTIFY_PATH,
-                "--method", f"{_NOTIFY_SERVICE}.Notify",
+                "--method", f"{_NOTIFY_SERVICE}.Notify", "--",    # the -1 timeout isn't an option
                 _gvariant_str(APP_NAME), str(replaces), _gvariant_str("rapidget"),
                 _gvariant_str(title), _gvariant_str(body),
                 "[" + ", ".join(_gvariant_str(k) for k in keys) + "]" if keys else "@as []",
