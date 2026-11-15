@@ -4,6 +4,7 @@ import getpass
 import hashlib
 import json
 import os
+import signal
 import sys
 
 from PySide6.QtCore import QTimer, Signal
@@ -301,4 +302,7 @@ def main():
     if app.forward_to_running(args):
         return 0
     app.start(args)
+    if hasattr(signal, "SIGTERM"):
+        # Python runs this between Qt events; the 1 s tick timer guarantees there are some.
+        signal.signal(signal.SIGTERM, lambda *_: app.really_quit())
     return app.exec()
