@@ -3,24 +3,32 @@
 import json
 import os
 import shutil
+import sys
 import threading
 from pathlib import Path
 
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rapidget"
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "rapidget"
+if sys.platform == "win32":
+    DATA_DIR = CONFIG_DIR = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "RapidGet"
+else:
+    DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rapidget"
+    CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "rapidget"
 STATE_FILE = DATA_DIR / "downloads.json"
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
 
 def _default_download_dir() -> str:
-    try:
-        from gi.repository import GLib
-
-        d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
-        if d:
-            return d
-    except Exception:
-        pass
+    if sys.platform != "win32":
+        # Same lookup as xdg-user-dir, which handles localized folder names.
+        user_dirs = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+        try:
+            for line in user_dirs.read_text().splitlines():
+                if line.startswith("XDG_DOWNLOAD_DIR="):
+                    value = line.split("=", 1)[1].strip().strip('"')
+                    path = value.replace("$HOME", str(Path.home()))
+                    if path.rstrip("/") != str(Path.home()):
+                        return path
+        except OSError:
+            pass
     return str(Path.home() / "Downloads")
 
 
@@ -65,7 +73,14 @@ class Settings:
 
 
 def ffmpeg_path():
-    return shutil.which("ffmpeg")
+    found = shutil.which("ffmpeg")
+    if found or sys.platform != "win32":
+        return found
+    app_dir = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+    for d in (app_dir, app_dir.parent):
+        if (d / "ffmpeg.exe").is_file():
+            return str(d / "ffmpeg.exe")
+    return None
 
 
 def js_runtimes():
