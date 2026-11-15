@@ -63,6 +63,10 @@ def raise_window(widget, keep_above=True):
     return True
 
 
+def end_startup():
+    """Tray clicks don't start a launch sequence on Windows, so there is nothing to end."""
+
+
 def _launch_command():
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" --background'

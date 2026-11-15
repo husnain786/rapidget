@@ -144,6 +144,7 @@ class RapidGetApp(QApplication):
         self.tray = QSystemTrayIcon(icons.app_icon(), self)
         self.tray.setToolTip(APP_NAME)
         self.tray.setContextMenu(self.tray_menu)
+        self.tray_menu.triggered.connect(lambda *_: platform.end_startup())
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
         platform.set_tray(self.tray)
@@ -151,6 +152,7 @@ class RapidGetApp(QApplication):
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self.present_window()
+        platform.end_startup()
 
     def _shutdown(self):
         self.timer.stop()

@@ -118,6 +118,49 @@ def raise_window(widget, keep_above=True):
         return False
 
 
+_libc = ctypes.CDLL(None)
+_libc.getenv.restype = ctypes.c_char_p
+_libc.getenv.argtypes = [ctypes.c_char_p]
+_libc.unsetenv.argtypes = [ctypes.c_char_p]
+
+
+def end_startup():
+    """Finish the launch the tray host started when the tray icon was clicked.
+
+    GNOME's tray extension opens a startup sequence (busy cursor) and hands its
+    ID over through ProvideXdgActivationToken. Qt keeps that in the C
+    environment but only uses it on Wayland, so on X11 the sequence is ended
+    here with a startup-notification "remove" message.
+    """
+    token = _libc.getenv(b"XDG_ACTIVATION_TOKEN")
+    if not token:
+        return
+    _libc.unsetenv(b"XDG_ACTIVATION_TOKEN")
+    if QGuiApplication.platformName() != "xcb":
+        return
+    try:
+        dpy = _display()
+        if not dpy:
+            return
+        root = _x11.XDefaultRootWindow(dpy)
+        value = token.decode(errors="replace").replace("\\", "\\\\").replace('"', '\\"')
+        msg = f'remove: ID="{value}"'.encode() + b"\0"
+        for i in range(0, len(msg), 20):
+            ev = _XEvent()
+            ev.xclient.type = 33                  # ClientMessage
+            ev.xclient.send_event = 1
+            ev.xclient.window = root
+            name = b"_NET_STARTUP_INFO_BEGIN" if i == 0 else b"_NET_STARTUP_INFO"
+            ev.xclient.message_type = _x11.XInternAtom(dpy, name, 0)
+            ev.xclient.format = 8
+            chunk = msg[i:i + 20]
+            ctypes.memmove(ctypes.addressof(ev.xclient.data), chunk, len(chunk))
+            _x11.XSendEvent(dpy, root, 0, _PROPERTY_CHANGE_MASK, ctypes.byref(ev))
+        _x11.XFlush(dpy)
+    except Exception:  # noqa: BLE001 - best effort
+        pass
+
+
 def autostart_enabled() -> bool:
     try:
         with open(AUTOSTART_FILE) as f:
