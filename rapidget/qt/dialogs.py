@@ -129,7 +129,10 @@ class PreferencesDialog(QDialog):
         try:
             platform.set_autostart(on)
         except OSError as e:
-            self.sender().setChecked(not on)
+            check = self.sender()
+            check.blockSignals(True)
+            check.setChecked(not on)
+            check.blockSignals(False)
             self.app.toast(f"Couldn't change start at login: {e.strerror or e}")
 
     def _pick_dir(self):
