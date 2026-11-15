@@ -6,9 +6,9 @@ DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 APPS="$HOME/.local/share/applications"
 ICONS="$HOME/.local/share/icons/hicolor"
 
-echo "==> Checking system Python + GTK4"
-/usr/bin/python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw" \
-  || { echo "Missing GTK4/libadwaita. Run: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1"; exit 1; }
+echo "==> Checking system Python + Qt 6"
+/usr/bin/python3 -c "from PySide6 import QtWidgets, QtNetwork, QtDBus" \
+  || { echo "Missing PySide6. Run: sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus"; exit 1; }
 
 echo "==> Installing/updating yt-dlp into $DIR/vendor"
 PIP=""
