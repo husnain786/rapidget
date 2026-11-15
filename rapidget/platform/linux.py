@@ -10,7 +10,7 @@ from PySide6.QtCore import SLOT, QObject, QProcess, QUrl, Slot
 from PySide6.QtDBus import QDBus, QDBusConnection, QDBusMessage
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from .. import APP_ID, APP_NAME
+from .. import APP_NAME
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AUTOSTART_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -198,8 +198,10 @@ class _Notifier(QObject):
             actions[f"b{i}"] = callback
             keys += [f"b{i}", label]
         replaces = self._tags.get(tag, 0) if tag else 0
-        hints = f"{{'desktop-entry': <{_gvariant_str(APP_ID)}>}}"
-        args = ["call", "--session", "--dest", _NOTIFY_SERVICE, "--object-path", _NOTIFY_PATH,
+        # No desktop-entry hint: GNOME Shell 50 closes such notifications at once
+        # (reason 2) for our app ID. App name and icon are passed separately.
+        hints = "@a{sv} {}"
+        args =["call", "--session", "--dest", _NOTIFY_SERVICE, "--object-path", _NOTIFY_PATH,
                 "--method", f"{_NOTIFY_SERVICE}.Notify", "--",    # the -1 timeout isn't an option
                 _gvariant_str(APP_NAME), str(replaces), _gvariant_str("rapidget"),
                 _gvariant_str(title), _gvariant_str(body),
