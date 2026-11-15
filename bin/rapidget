@@ -2,4 +2,4 @@
 # RapidGet launcher: always uses the system Python, which has PySide6 from apt.
 DIR="$(dirname "$(readlink -f "$0")")/.."
 export PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
-exec /usr/bin/python3 -m rapidget "$@"
+exec /usr/bin/python3 -P -m rapidget "$@"
