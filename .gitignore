@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Bundled dependencies (installed by install.sh)
+vendor/
+
+# Build output
+dist/
+*.deb
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
