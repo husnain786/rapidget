@@ -180,8 +180,10 @@ class _Notifier(QObject):
         self._procs = set()
         self._gdbus = shutil.which("gdbus")
         bus = QDBusConnection.sessionBus()
+        # Empty service: on GNOME 50 these signals come from gnome-shell, not
+        # from the process that owns the org.freedesktop.Notifications name.
         for signal in ("ActionInvoked", "NotificationClosed"):
-            bus.connect(_NOTIFY_SERVICE, _NOTIFY_PATH, _NOTIFY_SERVICE, signal,
+            bus.connect("", _NOTIFY_PATH, _NOTIFY_SERVICE, signal,
                         self, SLOT("on_signal(QDBusMessage)"))
 
     def notify(self, title, body="", on_click=None, buttons=(), tag=None):
