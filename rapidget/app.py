@@ -224,5 +224,8 @@ class RapidGetApp(Adw.Application):
 
 
 def main():
+    # Becomes the X11 WM_CLASS / Wayland app_id. Without it the window is "python3",
+    # GNOME can't match it to the .desktop file and the launch spinner never stops.
+    GLib.set_prgname(APP_ID)
     app = RapidGetApp()
     return app.run(sys.argv)

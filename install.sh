@@ -41,6 +41,7 @@ Terminal=false
 Categories=Network;FileTransfer;GTK;
 Keywords=download;idm;video;youtube;manager;
 StartupNotify=true
+StartupWMClass=io.github.rapidget.RapidGet
 DBusActivatable=false
 EOF
 chmod +x "$DIR/bin/rapidget"
