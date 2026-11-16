@@ -39,7 +39,8 @@ Exec=$DIR/bin/rapidget %U
 Icon=rapidget
 Terminal=false
 Categories=Network;FileTransfer;Qt;
-Keywords=download;idm;video;youtube;manager;
+Keywords=download;idm;video;youtube;manager;torrent;magnet;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
 StartupNotify=true
 StartupWMClass=io.github.rapidget.RapidGet
 DBusActivatable=false
@@ -74,6 +75,11 @@ echo
 if ! command -v ffmpeg >/dev/null; then
   echo "!!  ffmpeg is not installed. For 720p+/4K video and MP3, run:"
   echo "      sudo apt install ffmpeg"
+  echo
+fi
+if ! /usr/bin/python3 -c "import libtorrent" 2>/dev/null; then
+  echo "!!  libtorrent is not installed. For torrent and magnet downloads, run:"
+  echo "      sudo apt install python3-libtorrent"
   echo
 fi
 echo "Done! Open 'RapidGet' from your app menu."

@@ -4,13 +4,32 @@
   window.__rapidgetLoaded = true;
 
   let enabled = true;
+  let capture = true;
   const alive = () => { try { return !!chrome.runtime.id; } catch (e) { return false; } };
   try {
-    chrome.storage.local.get({ overlay: true }, (s) => { enabled = s.overlay; });
+    chrome.storage.local.get({ overlay: true, capture: true }, (s) => { enabled = s.overlay; capture = s.capture; });
     chrome.storage.onChanged.addListener((c) => {
       if (c.overlay) { enabled = c.overlay.newValue; if (!enabled) hide(); }
+      if (c.capture) capture = c.capture.newValue;
     });
   } catch (e) { /* extension reloaded */ }
+
+  // Magnet links go to RapidGet; if the app can't take them, the browser's own handler runs.
+  document.addEventListener("click", (e) => {
+    if (!capture || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const a = e.target.closest && e.target.closest('a[href^="magnet:" i]');
+    if (!a || !alive()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const href = a.href;
+    try {
+      chrome.runtime.sendMessage({ type: "torrent", url: href }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) window.location.href = href;
+      });
+    } catch (err) {
+      window.location.href = href;
+    }
+  }, true);
   const host = document.createElement("div");
   host.style.cssText = "all:initial;position:fixed;z-index:2147483647;top:0;left:0;display:none;";
   const root = host.attachShadow({ mode: "closed" });

@@ -51,6 +51,16 @@ async function sendDownload(url, referrer, filename) {
   });
 }
 
+async function sendTorrent(url, referrer) {
+  return post("/torrent", { url, referrer: referrer || "", cookies: /^https?:/i.test(url) ? await cookieHeader(url) : "",
+                            userAgent: navigator.userAgent });
+}
+
+function isTorrentDownload(item) {
+  return item.mime === "application/x-bittorrent" || /\.torrent([?#]|$)/i.test(item.finalUrl || item.url) ||
+    /\.torrent$/i.test(item.filename || "");
+}
+
 async function sendVideo(pageUrl, src, title, referrer) {
   return post("/video", { pageUrl, src: src || "", title: title || "", referrer: referrer || "",
                           userAgent: navigator.userAgent, ext: 2 });
@@ -71,6 +81,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   if (MIN_CAPTURE_BYTES && item.totalBytes > 0 && item.totalBytes < MIN_CAPTURE_BYTES) return;
   const app = await ping();
   if (!app || !app.capture) return;
+  if (isTorrentDownload(item) && !app.torrents) return;
   try {
     await chrome.downloads.cancel(item.id);
     await chrome.downloads.erase({ id: item.id });
@@ -101,7 +112,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
   const pageUrl = info.frameUrl || info.pageUrl || (tab && tab.url);
   if (info.menuItemId === "rg-link") {
-    await sendDownload(info.linkUrl, pageUrl);
+    if (/^magnet:/i.test(info.linkUrl || "")) await sendTorrent(info.linkUrl, pageUrl);
+    else await sendDownload(info.linkUrl, pageUrl);
   } else if (info.menuItemId === "rg-media") {
     if (info.mediaType === "video" || info.mediaType === "audio") {
       const src = /^https?:/.test(info.srcUrl || "") ? info.srcUrl : "";
@@ -119,6 +131,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!(await ping())) return reply({ ok: false, reason: "not-running" });
       const ok = await sendVideo(msg.pageUrl, msg.src, msg.title, sender.tab && sender.tab.url);
       reply({ ok });
+    } else if (msg.type === "torrent") {
+      const app = await ping();
+      if (!app || !app.capture || !app.torrents) return reply({ ok: false });
+      reply({ ok: await sendTorrent(msg.url, sender.tab && sender.tab.url) });
     } else if (msg.type === "status") {
       reply({ app: await ping(), settings: await getSettings() });
     } else if (msg.type === "settings") {

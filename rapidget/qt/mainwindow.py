@@ -22,6 +22,7 @@ SIDEBAR = [
     ("Programs", "Programs", "all"),
     ("Videos", "Video", "all"),
     ("Images", "Images", "all"),
+    ("Torrents", "Torrents", "all"),
     ("Other", "Other", "all"),
     ("unfinished", "Unfinished", None),
     ("finished", "Finished", None),
@@ -138,6 +139,9 @@ class MainWindow(QMainWindow):
         app = self.app
         self.act_add = self._action("&Add URL...", lambda: app.show_add_url(), "add", "Ctrl+N", "Add URL",
                                     "Add a download link (Ctrl+N)")
+        self.act_open_torrent = self._action("Open &Torrent File...", lambda: app.show_open_torrent(),
+                                             shortcut="Ctrl+O")
+        self.act_stop_seeding = self._action("Stop &Seeding", self.stop_seeding_selected)
         self.act_resume = self._action("&Resume", self.resume_selected, "resume")
         self.act_pause = self._action("&Pause", self.pause_selected, "pause")
         self.act_delete = self._action("&Delete...", self.delete_selected, "delete", icon_text="Delete",
@@ -170,13 +174,14 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         m = bar.addMenu("&File")
         m.addAction(self.act_add)
+        m.addAction(self.act_open_torrent)
         m.addAction(self.act_open_dir)
         m.addSeparator()
         m.addAction(self.act_close)
         m.addAction(self.act_quit)
         m = bar.addMenu("&Downloads")
-        for a in (self.act_resume, self.act_pause, None, self.act_resume_all, self.act_pause_all, None,
-                  self.act_delete, self.act_clear):
+        for a in (self.act_resume, self.act_pause, self.act_stop_seeding, None, self.act_resume_all,
+                  self.act_pause_all, None, self.act_delete, self.act_clear):
             m.addSeparator() if a is None else m.addAction(a)
         m = bar.addMenu("&Tools")
         m.addAction(self.act_options)
@@ -289,7 +294,8 @@ class MainWindow(QMainWindow):
         font.setBold(True)
         title.setFont(font)
         box.addWidget(title)
-        hint = QLabel("Paste a link with Add URL, or use the Download button on videos in Chrome or Brave.",
+        hint = QLabel("Paste a link or magnet with Add URL, or use the Download button on videos in Chrome "
+                      "or Brave.",
                       alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
         hint.setForegroundRole(QPalette.ColorRole.PlaceholderText)
         box.addWidget(hint)
@@ -372,9 +378,12 @@ class MainWindow(QMainWindow):
         mgr = self.manager
         active = [i for i in mgr.items if i.status in ("downloading", "merging", "probing")]
         queued = sum(1 for i in mgr.items if i.status == "queued")
+        seeding = sum(1 for i in mgr.items if i.seeding)
         parts = [f"{len(active)} active"]
         if queued:
             parts.append(f"{queued} queued")
+        if seeding:
+            parts.append(f"{seeding} seeding")
         if active:
             parts.append(f"{human_size(sum(i.speed for i in active))}/s")
         parts.append(f"{len(mgr.items)} total")
@@ -438,10 +447,15 @@ class MainWindow(QMainWindow):
         self.act_clear.setEnabled(any(i.status == "completed" for i in self.manager.items))
         self.act_pause_all.setEnabled(any(i.is_active or i.status == "queued" for i in self.manager.items))
         self.act_resume_all.setEnabled(any(i.status in ("paused", "failed") for i in self.manager.items))
+        self.act_stop_seeding.setEnabled(any(i.seeding for i in sel))
 
     def resume_selected(self):
         for it in self.selected_items():
             self.manager.resume(it)
+
+    def stop_seeding_selected(self):
+        for it in self.selected_items():
+            self.manager.stop_seeding(it)
 
     def pause_selected(self):
         for it in self.selected_items():
@@ -512,7 +526,10 @@ class MainWindow(QMainWindow):
         self.act_folder.setEnabled(len(items) == 1 and bool(first.directory))
         self._update_actions()
         menu = QMenu(self)
-        for a in (self.act_open, self.act_folder, None, self.act_resume, self.act_pause, None,
-                  self.act_copy_url, None, self.act_remove, self.act_remove_file):
+        actions = [self.act_open, self.act_folder, None, self.act_resume, self.act_pause]
+        if any(i.seeding for i in items):
+            actions.append(self.act_stop_seeding)
+        actions += [None, self.act_copy_url, None, self.act_remove, self.act_remove_file]
+        for a in actions:
             menu.addSeparator() if a is None else menu.addAction(a)
         menu.exec(self.table.viewport().mapToGlobal(pos))

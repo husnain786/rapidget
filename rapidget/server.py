@@ -11,6 +11,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import BRIDGE_HOST, BRIDGE_PORT, VERSION
+from .torrent import available as torrent_available
+from .torrent import is_magnet
 
 MAX_BODY = 256 * 1024
 
@@ -44,7 +46,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(403, {"ok": False})
         if self.path == "/ping":
             return self._reply(200, {"ok": True, "app": "RapidGet", "version": VERSION,
-                                     "capture": bool(self.server.app_settings["browser_capture"])})
+                                     "capture": bool(self.server.app_settings["browser_capture"]),
+                                     "torrents": torrent_available()})
         self._reply(404, {"ok": False})
 
     def do_POST(self):
@@ -58,14 +61,11 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self._reply(400, {"ok": False, "error": "bad json"})
         url = data.get("url") or data.get("pageUrl") or ""
-        if not url.startswith(("http://", "https://")):
-            return self._reply(400, {"ok": False, "error": "unsupported url"})
-        if self.path == "/download":
-            self.server.on_request("download", data)
-        elif self.path == "/video":
-            self.server.on_request("video", data)
-        else:
+        if self.path not in ("/download", "/video", "/torrent"):
             return self._reply(404, {"ok": False})
+        if not (url.startswith(("http://", "https://")) or (self.path == "/torrent" and is_magnet(url))):
+            return self._reply(400, {"ok": False, "error": "unsupported url"})
+        self.server.on_request(self.path[1:], data)
         self._reply(200, {"ok": True})
 
 

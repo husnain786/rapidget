@@ -48,7 +48,8 @@ Exec=/usr/bin/rapidget %U
 Icon=rapidget
 Terminal=false
 Categories=Network;FileTransfer;Qt;
-Keywords=download;idm;video;youtube;manager;
+Keywords=download;idm;video;youtube;manager;torrent;magnet;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
 StartupNotify=true
 StartupWMClass=io.github.rapidget.RapidGet
 EOF
@@ -88,13 +89,14 @@ Architecture: amd64
 Maintainer: Hasnain Raza <30142180+husnain786@users.noreply.github.com>
 Installed-Size: $SIZE
 Depends: python3 (>= 3.14), python3 (<< 3.15), python3-pyside6.qtwidgets, python3-pyside6.qtnetwork, python3-pyside6.qtdbus, libglib2.0-bin, libx11-6
-Recommends: ffmpeg
+Recommends: ffmpeg, python3-libtorrent
 Section: net
 Priority: optional
 Homepage: https://github.com/husnain786/rapidget
 Description: IDM-style download manager for Ubuntu
  Multi-connection downloads with pause/resume, a video downloader for
- YouTube and 1000+ sites (yt-dlp, bundled), and a Chrome/Brave extension
+ YouTube and 1000+ sites (yt-dlp, bundled), torrents (python3-libtorrent),
+ and a Chrome/Brave extension
  (in /opt/rapidget/extension) that hands browser downloads to RapidGet.
 EOF
 cat > "$ROOT/DEBIAN/postinst" <<'EOF'

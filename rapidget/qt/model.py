@@ -25,12 +25,21 @@ def item_category(it):
         return it.category
     if it.kind == "video":
         return "Videos"
+    if it.kind == "torrent":
+        return "Torrents"
     return category_for(it.filename) if it.filename else "Other"
 
 
 def status_text(it):
     """Short status for the Status column; the progress bar shows the fraction."""
     frac = it.fraction
+    if it.kind == "torrent":
+        if it.seeding:
+            return f"Seeding · ratio {ratio(it):.2f}"
+        if it.status == "downloading" and it.detail:
+            return it.detail
+        if it.status == "downloading" and frac is not None:
+            return f"{frac * 100:.1f}% · {it.peers} peer{'s' if it.peers != 1 else ''}"
     if it.status == "completed":
         return "Complete"
     if it.status == "downloading":
@@ -41,6 +50,22 @@ def status_text(it):
     if it.status in ("paused", "failed") and frac:
         text += f" {frac * 100:.0f}%"
     return text
+
+
+def ratio(it):
+    return it.uploaded / it.total if it.total else 0.0
+
+
+def torrent_tooltip(it):
+    lines = []
+    if it.status == "downloading" or it.seeding:
+        lines.append(f"Seeds: {it.seeds} · Peers: {it.peers}")
+    lines.append(f"Uploaded: {human_size(it.uploaded)} (ratio {ratio(it):.2f})")
+    if it.seeding and it.upload_speed:
+        lines.append(f"Upload speed: {human_size(it.upload_speed)}/s")
+    if it.status == "failed":
+        lines.insert(0, it.error or "Unknown error")
+    return "\n".join(lines)
 
 
 class DownloadModel(QAbstractTableModel):
@@ -78,6 +103,8 @@ class DownloadModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DecorationRole and col == NAME:
             return icons.file_icon(it.filename or it.suggested_name or "", item_category(it))
         if role == Qt.ItemDataRole.ToolTipRole:
+            if col == STATUS and it.kind == "torrent":
+                return torrent_tooltip(it)
             if col == STATUS and it.status == "failed":
                 return it.error or "Unknown error"
             if col == NAME:
@@ -96,6 +123,8 @@ class DownloadModel(QAbstractTableModel):
         if col == STATUS:
             return status_text(it)
         if col == SPEED:
+            if it.seeding:
+                return f"{human_size(it.upload_speed)}/s up" if it.upload_speed else ""
             return f"{human_size(it.speed)}/s" if it.status == "downloading" and it.speed else ""
         if col == TIME_LEFT:
             return human_time(it.eta) if it.status == "downloading" and it.eta is not None else ""
@@ -143,7 +172,7 @@ class DownloadModel(QAbstractTableModel):
     def refresh(self):
         """Repaint rows whose progress, speed or ETA may have moved."""
         for row, it in enumerate(self.items):
-            if it.status != "completed" or it.speed:
+            if it.status != "completed" or it.speed or it.seeding:
                 self.dataChanged.emit(self.index(row, SIZE), self.index(row, ADDED))
 
 

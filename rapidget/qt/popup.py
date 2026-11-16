@@ -307,6 +307,9 @@ class DownloadPopup(QDialog):
             self.kind = "video"
             return self._load_video()
         total, resumable, name, ctype = data
+        if ctype.startswith("application/x-bittorrent") or name.lower().endswith(".torrent"):
+            self.app.open_torrent_popup(self.url, headers=self.headers)
+            return self.reject()
         if self.kind == "auto" and ctype.startswith("text/html"):
             self.kind = "video"       # a web page: look for a video on it
             return self._load_video(from_page=True)

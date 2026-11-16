@@ -20,10 +20,12 @@ class DownloadManager:
         self._last_sample = {}
         self._dirty = True
         self.listeners = []          # callables(event, item) - called from worker threads!
+        self._torrents = None
         self._load()
         if settings["auto_update_ytdlp"]:
             from .ytdlp_update import start_background
             start_background()
+        self._resume_seeding()
     def _load(self):
         try:
             with open(STATE_FILE) as f:
@@ -82,6 +84,62 @@ class DownloadManager:
         self._emit("added", it)
         self.schedule()
         return it
+    @property
+    def torrents(self):
+        """The shared libtorrent session, created on first use."""
+        with self._lock:
+            if self._torrents is None:
+                from .torrent import TorrentSession
+                self._torrents = TorrentSession(self.settings, self._emit)
+            return self._torrents
+
+    def _resume_seeding(self):
+        from . import torrent
+        seeds = [it for it in self.items if it.kind == "torrent" and it.seeding]
+        if not seeds:
+            return
+        if not torrent.available() or self.settings["seed_mode"] == "stop":
+            for it in seeds:
+                it.seeding = False
+            return
+        for it in seeds:
+            self.torrents.start_seeding(it)
+
+    def find_torrent(self, info_hash):
+        return next((it for it in self.items if it.kind == "torrent" and it.info_hash == info_hash), None)
+
+    def add_torrent(self, source, meta, directory, priorities, start=True):
+        from .torrent import save_torrent_data
+        save_torrent_data(meta)
+        selected = [f for f, p in zip(meta.files, priorities) if p]
+        it = DownloadItem(source, kind="torrent", info_hash=meta.info_hash, filename=meta.name,
+                          directory=directory, category="Torrents", torrent_files=meta.files,
+                          file_priorities=list(priorities), total=sum(size for _, size in selected))
+        if not start:
+            it.status = "paused"
+        with self._lock:
+            self.items.insert(0, it)
+        self._emit("added", it)
+        self.schedule()
+        return it
+
+    def stop_seeding(self, item):
+        if item.seeding and self._torrents:
+            self._torrents.stop_seeding(item)
+
+    def _make_worker(self, it):
+        if it.kind == "video":
+            from .video import VideoWorker
+            return VideoWorker(it, self.settings, self._worker_done)
+        if it.kind == "torrent":
+            from .torrent import INSTALL_HINT, TorrentWorker, available
+            if not available():
+                it.status, it.error = "failed", INSTALL_HINT
+                self._emit("changed", it)
+                return None
+            return TorrentWorker(it, self.torrents, self._worker_done)
+        return HttpWorker(it, self.settings, self._worker_done)
+
     def _worker_done(self, item):
         with self._lock:
             self.workers.pop(item.id, None)
@@ -97,11 +155,9 @@ class DownloadManager:
                 if running >= limit:
                     break
                 if it.status == "queued" and it.id not in self.workers:
-                    if it.kind == "video":
-                        from .video import VideoWorker
-                        w = VideoWorker(it, self.settings, self._worker_done)
-                    else:
-                        w = HttpWorker(it, self.settings, self._worker_done)
+                    w = self._make_worker(it)
+                    if w is None:
+                        continue
                     it.status = "probing" if it.kind == "http" else "downloading"
                     self.workers[it.id] = w
                     w.start()
@@ -145,7 +201,11 @@ class DownloadManager:
         if w:
             w.stop()
             w.join(timeout=5)
-        if item.status != "completed" or delete_file:
+        if item.kind == "torrent":
+            self.stop_seeding(item)
+            from .torrent import delete_torrent_files
+            delete_torrent_files(item, include_data=item.status != "completed" or delete_file)
+        elif item.status != "completed" or delete_file:
             self._delete_files(item, include_final=delete_file)
         self._emit("removed", item)
         self.save(force=True)
@@ -177,6 +237,10 @@ class DownloadManager:
             for it in done:
                 self.items.remove(it)
         for it in done:
+            if it.kind == "torrent":
+                self.stop_seeding(it)
+                from .torrent import delete_torrent_files
+                delete_torrent_files(it, include_data=False)
             self._emit("removed", it)
         self.save(force=True)
 
@@ -187,11 +251,15 @@ class DownloadManager:
             w.stop()
         for w in workers:
             w.join(timeout=5)
+        if self._torrents:
+            self._torrents.shutdown()
         self.save(force=True)
     def tick(self):
         """Call ~every 0.5 s from the UI thread to update speed / ETA."""
         now = time.monotonic()
         for it in list(self.items):
+            if it.kind == "torrent":
+                continue
             if it.status not in ("downloading", "merging"):
                 self._last_sample.pop(it.id, None)
                 continue

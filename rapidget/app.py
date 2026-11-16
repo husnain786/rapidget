@@ -6,16 +6,18 @@ import json
 import os
 import signal
 import sys
+import urllib.parse
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
 from . import APP_ID, APP_NAME, VERSION, platform
 from .config import DATA_DIR, Settings
 from .manager import DownloadManager
 from .qt import icons, tasks, theme
 from .server import Bridge
+from .torrent import is_magnet, looks_like_torrent_url
 
 
 def headers_from(data, cookies=False):
@@ -123,10 +125,17 @@ class RapidGetApp(QApplication):
             sock.disconnected.connect(done)
 
     def handle_args(self, args):
-        urls = [a for a in args if a.startswith(("http://", "https://"))]
-        for url in urls:
-            self.open_popup(url)
-        if not urls and "--background" not in args:
+        targets = []
+        for a in args:
+            if a.startswith("file://"):
+                a = urllib.parse.unquote(urllib.parse.urlsplit(a).path)
+            if a.startswith(("http://", "https://")) or is_magnet(a):
+                targets.append(a)
+            elif a.lower().endswith(".torrent") and os.path.isfile(a):
+                targets.append(os.path.abspath(a))
+        for target in targets:
+            self.open_popup(target)
+        if not targets and "--background" not in args:
             self.present_window()
 
     def _setup_tray(self):
@@ -136,6 +145,7 @@ class RapidGetApp(QApplication):
         self.tray_menu = QMenu()
         self.tray_menu.addAction("Show RapidGet", self.present_window)
         self.tray_menu.addAction("Add URL...", self.show_add_url)
+        self.tray_menu.addAction("Open Torrent File...", self.show_open_torrent)
         self.tray_menu.addSeparator()
         self.tray_menu.addAction("Pause All", self.manager.pause_all)
         self.tray_menu.addAction("Resume All", self.manager.resume_all)
@@ -221,10 +231,14 @@ class RapidGetApp(QApplication):
 
     def _on_bridge(self, kind, data):
         # Never bring up the main window from here; only the popup comes to the front.
-        headers = headers_from(data, cookies=(kind == "download"))
-        if kind == "download":
+        headers = headers_from(data, cookies=(kind in ("download", "torrent")))
+        if kind == "torrent":
+            self.open_torrent_popup(data["url"], headers=headers)
+        elif kind == "download":
             name = os.path.basename(data.get("filename") or "") or None
-            if self.settings["confirm_downloads"]:
+            if (name or "").lower().endswith(".torrent") or looks_like_torrent_url(data["url"]):
+                self.open_torrent_popup(data["url"], headers=headers)
+            elif self.settings["confirm_downloads"]:
                 self.open_popup(data["url"], kind="file", headers=headers, suggested_name=name)
             else:
                 self.manager.add_http(data["url"], headers=headers, suggested_name=name, from_browser=True)
@@ -240,12 +254,28 @@ class RapidGetApp(QApplication):
                             direct_src=data.get("src"), title_hint=data.get("title"))
 
     def open_popup(self, url, **kw):
+        if is_magnet(url) or not url.startswith(("http://", "https://")) or looks_like_torrent_url(url):
+            return self.open_torrent_popup(url, headers=kw.get("headers"))
         from .qt.popup import DownloadPopup
-        popup = DownloadPopup(self, url, **kw)
+        return self._show_popup(DownloadPopup(self, url, **kw))
+
+    def open_torrent_popup(self, source, headers=None):
+        """source: a magnet link, a .torrent URL or a local .torrent path."""
+        from .qt.torrent_popup import TorrentPopup
+        return self._show_popup(TorrentPopup(self, source, headers=headers))
+
+    def _show_popup(self, popup):
         self.popups.add(popup)
         popup.finished.connect(lambda *_: self.popups.discard(popup))
         popup.show()
         return popup
+
+    def show_open_torrent(self):
+        parent = self.window if self.window and self.window.isVisible() else None
+        paths, _ = QFileDialog.getOpenFileNames(parent, "Open Torrent File", os.path.expanduser("~"),
+                                                "Torrent files (*.torrent)")
+        for path in paths:
+            self.open_torrent_popup(path)
 
     def _show_dialog(self, key, factory):
         dlg = self._dialogs.get(key)

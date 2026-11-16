@@ -4,16 +4,19 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QPalette
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, BRIDGE_PORT, VERSION, platform
+from ..torrent import INSTALL_HINT as TORRENT_HINT
+from ..torrent import available as torrent_available
 from . import icons
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXTENSION_DIR = os.path.join(PROJECT_DIR, "extension")
 HOMEPAGE = "https://github.com/husnain786/rapidget"
+SEED_MODES = [("stop", "Stop"), ("ratio", "Seed until the ratio below"), ("forever", "Keep seeding")]
 
 
 def _dim(label):
@@ -29,7 +32,8 @@ class AddUrlDialog(QDialog):
         self.setMinimumWidth(520)
         box = QVBoxLayout(self)
         box.setSpacing(10)
-        box.addWidget(QLabel("Paste a link to a file (PDF, ZIP, ISO...) or a video page (YouTube and others)."))
+        box.addWidget(QLabel("Paste a link to a file (PDF, ZIP, ISO...), a video page (YouTube and others) "
+                             "or a magnet link.", wordWrap=True))
         self.entry = QLineEdit(placeholderText="https://")
         self.entry.setClearButtonEnabled(True)
         box.addWidget(self.entry)
@@ -38,6 +42,8 @@ class AddUrlDialog(QDialog):
         self.error.hide()
         box.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        open_torrent = buttons.addButton("Open Torrent File...", QDialogButtonBox.ButtonRole.ActionRole)
+        open_torrent.clicked.connect(self._open_torrent)
         go = buttons.addButton("Download", QDialogButtonBox.ButtonRole.AcceptRole)
         go.setDefault(True)
         go.setProperty("primary", True)
@@ -46,19 +52,23 @@ class AddUrlDialog(QDialog):
         box.addWidget(buttons)
 
         text = QGuiApplication.clipboard().text().strip()
-        if text.startswith(("http://", "https://")) and "\n" not in text:
+        if text.startswith(("http://", "https://", "magnet:?")) and "\n" not in text:
             self.entry.setText(text)
             self.entry.selectAll()
 
     def _go(self):
         url = self.entry.text().strip()
-        if not url.startswith(("http://", "https://")) or len(url) < 10 or " " in url:
-            self.error.setText("Please enter a link starting with http:// or https://")
+        if not url.startswith(("http://", "https://", "magnet:?")) or len(url) < 10 or " " in url:
+            self.error.setText("Please enter a link starting with http://, https:// or magnet:")
             self.error.show()
             self.entry.setFocus()
             return
         self.accept()
         self.app.open_popup(url)
+
+    def _open_torrent(self):
+        self.accept()
+        self.app.show_open_torrent()
 
 
 class PreferencesDialog(QDialog):
@@ -95,6 +105,24 @@ class PreferencesDialog(QDialog):
         form.addRow("Downloads at the same time:", active)
         box.addWidget(speed)
 
+        torrents = QGroupBox("Torrents")
+        form = QFormLayout(torrents)
+        self.seed_mode = QComboBox()
+        for key, label in SEED_MODES:
+            self.seed_mode.addItem(label, key)
+        self.seed_mode.setCurrentIndex(max(0, self.seed_mode.findData(s["seed_mode"])))
+        self.seed_mode.currentIndexChanged.connect(self._set_seed_mode)
+        form.addRow("When a torrent finishes:", self.seed_mode)
+        self.seed_ratio = QDoubleSpinBox(minimum=0.1, maximum=50.0, singleStep=0.1, decimals=1,
+                                         value=float(s["seed_ratio"]))
+        self.seed_ratio.setToolTip("Uploaded data divided by the download size")
+        self.seed_ratio.valueChanged.connect(lambda v: s.__setitem__("seed_ratio", round(v, 1)))
+        self.seed_ratio.setEnabled(s["seed_mode"] == "ratio")
+        form.addRow("Seed ratio:", self.seed_ratio)
+        if not torrent_available():
+            form.addRow(_dim(QLabel(TORRENT_HINT, wordWrap=True)))
+        box.addWidget(torrents)
+
         integration = QGroupBox("Browser and desktop")
         form = QFormLayout(integration)
         self._check(form, "Take over browser downloads", "browser_capture",
@@ -120,6 +148,11 @@ class PreferencesDialog(QDialog):
         check.toggled.connect(lambda on: s.__setitem__(key, on))
         form.addRow(check)
         return check
+
+    def _set_seed_mode(self, _index):
+        mode = self.seed_mode.currentData()
+        self.app.settings["seed_mode"] = mode
+        self.seed_ratio.setEnabled(mode == "ratio")
 
     def _set_max_active(self, value):
         self.app.settings["max_active"] = value

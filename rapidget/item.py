@@ -10,14 +10,14 @@ PERSISTED = (
     "id", "kind", "url", "page_url", "filename", "directory", "total", "downloaded",
     "status", "error", "created", "finished", "resumable", "segments", "headers",
     "from_browser", "video_format", "merge_ext", "audio_mp3", "title", "suggested_name",
-    "category",
+    "category", "info_hash", "torrent_files", "file_priorities", "uploaded", "seeding",
 )
 
 
 class DownloadItem:
     def __init__(self, url, kind="http", **kw):
         self.id = uuid.uuid4().hex[:12]
-        self.kind = kind                 # "http" | "video"
+        self.kind = kind                 # "http" | "video" | "torrent"
         self.url = url
         self.page_url = None
         self.filename = None             # decided once the download starts
@@ -39,9 +39,19 @@ class DownloadItem:
         self.merge_ext = None
         self.audio_mp3 = False
         self.title = None
+        # torrent-only
+        self.info_hash = None
+        self.torrent_files = []          # [[path inside the torrent, size], ...]
+        self.file_priorities = []        # libtorrent priority per file, 0 = skip
+        self.uploaded = 0
+        self.seeding = False
         # runtime-only
         self.speed = 0.0
         self.eta = None
+        self.upload_speed = 0.0
+        self.peers = 0
+        self.seeds = 0
+        self.detail = None
         self.seg_lock = threading.Lock()
         for k, v in kw.items():
             setattr(self, k, v)

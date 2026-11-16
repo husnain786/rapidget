@@ -251,6 +251,21 @@ def _images(p):
     p.drawPolygon(_poly((4.5, 18), (9.5, 10.5), (13, 15), (15, 13), (19.5, 18)))
 
 
+def _torrents(p):
+    path = QPainterPath()
+    path.moveTo(4, 3)
+    path.lineTo(4, 12)
+    path.arcTo(QRectF(4, 4, 16, 16), 180, 180)
+    path.lineTo(20, 3)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(RED, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+    p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(SLATE)
+    p.drawRect(QRectF(1.5, 2, 5, 4))
+    p.drawRect(QRectF(17.5, 2, 5, 4))
+
+
 def _unfinished(p):
     p.setPen(_pen(AMBER, 2.4))
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -313,7 +328,7 @@ _PAINTERS = {
     "delete-completed": _delete_completed, "options": _options, "extension": _extension,
     "all": _all, "Compressed": _compressed, "Documents": _documents, "Music": _music,
     "Programs": _programs, "Videos": _videos, "Images": _images, "Other": _other,
-    "unfinished": _unfinished, "finished": _finished, "folder": _folder, "copy": _copy,
+    "Torrents": _torrents, "unfinished": _unfinished, "finished": _finished, "folder": _folder, "copy": _copy,
     "error": _error, "warning": _warning, "info": _info,
 }
 

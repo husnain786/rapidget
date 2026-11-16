@@ -41,6 +41,8 @@ DEFAULTS = {
     "browser_capture": True,     # accept downloads sent by the browser extension
     "confirm_downloads": True,   # show the "Download File Info" window for browser downloads
     "auto_update_ytdlp": True,   # fetch new yt-dlp releases from PyPI into DATA_DIR
+    "seed_mode": "stop",         # after a torrent finishes: "stop", "ratio" or "forever"
+    "seed_ratio": 1.0,
 }
 
 
