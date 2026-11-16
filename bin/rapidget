@@ -2,4 +2,5 @@
 # RapidGet launcher - always uses the system Python (which has GTK4).
 DIR="$(dirname "$(readlink -f "$0")")/.."
 export PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
-exec /usr/bin/python3 -m rapidget "$@"
+# -P keeps the current directory off sys.path, so a stray ./rapidget folder is never imported
+exec /usr/bin/python3 -P -m rapidget "$@"
