@@ -1,6 +1,6 @@
 # RapidGet: a download manager for Ubuntu
 
-A personal IDM-style download manager for Ubuntu (GNOME), written in Python + GTK4/libadwaita.
+A personal IDM-style download manager for Ubuntu (GNOME), written in Python + Qt 6 (PySide6).
 
 ## Features
 - **Multi-connection downloads**: each file is split into up to 32 parts that download in
@@ -15,15 +15,20 @@ A personal IDM-style download manager for Ubuntu (GNOME), written in Python + GT
     MP3, M4A), file name and folder, then **Start Download**, **Download Later** or **Cancel**.
   - Normal downloads get the same IDM-style **Download File Info** window (turn it off in Preferences
     → *Ask before each browser download* to start them straight away).
-  - The main list never pops up by itself; open it from the dock icon whenever you want.
+  - The main window never pops up by itself; open it from the dock icon or the tray icon whenever you want.
   - Takes over normal browser downloads (PDF, ZIP, ISO…) automatically. You can turn this off.
   - Right-click menu: *Download with RapidGet* on links, images, videos and pages.
 - Automatic sorting into `Videos`, `Music`, `Documents`, `Compressed`, `Programs`, `Images`, `Other`.
 - Queue with a limit on simultaneous downloads, speed / ETA, and desktop notifications.
+- IDM-style main window: toolbar, a category sidebar with counts (Compressed, Documents, Music,
+  Programs, Video, Images, Other, Unfinished, Finished), sortable columns with progress bars,
+  multi-select and a right-click menu. Follows the system light/dark style.
 - Keeps running in the background when you close the window, so the browser button always works.
+  Quit from the File menu or the tray icon.
 
 ## Install
 ```bash
+sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-pyside6.qtdbus
 ./install.sh
 sudo apt install ffmpeg   # needed for 720p+/4K video and MP3
 ```
@@ -41,7 +46,7 @@ and refresh open tabs.
 
 ## How it fits together
 ```
-Chrome/Brave extension ──HTTP (127.0.0.1:47865, extension-only)──► RapidGet app (GTK4)
+Chrome/Brave extension ──HTTP (127.0.0.1:47865, extension-only)──► RapidGet app (Qt 6)
                                                                      ├─ engine.py   multi-connection HTTP
                                                                      ├─ video.py    yt-dlp + format list
                                                                      └─ manager.py  queue, resume state
@@ -51,7 +56,7 @@ Chrome/Brave extension ──HTTP (127.0.0.1:47865, extension-only)──► Rap
 - State: `~/.local/share/rapidget/downloads.json`. Settings: `~/.config/rapidget/settings.json`.
 - RapidGet runs through XWayland so its popups can come to the front (GNOME blocks that for
   background Wayland apps). Set `RAPIDGET_WAYLAND=1` to run it as a native Wayland app instead.
-- Run from source: `bin/rapidget` (uses the system `/usr/bin/python3`, which has GTK4).
+- Run from source: `bin/rapidget` (uses the system `/usr/bin/python3` with PySide6 from apt).
 - Update yt-dlp (do this if a video site stops working): run `./install.sh` again.
 
 ## Limits

@@ -87,7 +87,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Hasnain Raza <30142180+husnain786@users.noreply.github.com>
 Installed-Size: $SIZE
-Depends: python3 (>= 3.14), python3 (<< 3.15), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libx11-6
+Depends: python3 (>= 3.14), python3 (<< 3.15), python3-pyside6.qtwidgets, python3-pyside6.qtnetwork, python3-pyside6.qtdbus, libglib2.0-bin, libx11-6
 Recommends: ffmpeg
 Section: net
 Priority: optional
