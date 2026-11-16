@@ -43,6 +43,14 @@ DEFAULTS = {
     "auto_update_ytdlp": True,   # fetch new yt-dlp releases from PyPI into DATA_DIR
     "seed_mode": "stop",         # after a torrent finishes: "stop", "ratio" or "forever"
     "seed_ratio": 1.0,
+    "torrent_down_limit": 0,     # KB/s, 0 = unlimited
+    "torrent_up_limit": 0,
+    "schedule_start": False,
+    "schedule_start_time": "02:00",
+    "schedule_days": [0, 1, 2, 3, 4, 5, 6],   # Monday = 0
+    "schedule_stop": False,
+    "schedule_stop_time": "07:00",
+    "queue_done_action": "nothing",  # "nothing", "quit", "sleep" or "shutdown"
 }
 
 

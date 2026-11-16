@@ -26,6 +26,7 @@ SIDEBAR = [
     ("Other", "Other", "all"),
     ("unfinished", "Unfinished", None),
     ("finished", "Finished", None),
+    ("queue", "Queue", None),
 ]
 
 BAR_COLORS = {
@@ -56,7 +57,8 @@ class ProgressDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(opt.rect.adjusted(10, 4, -6, -4))
         if it.status == "completed":
-            p.setPen(text_color if selected else icons.GREEN)
+            color = {"mismatch": icons.RED, "verifying": icons.BLUE}.get(it.checksum_state, icons.GREEN)
+            p.setPen(text_color if selected else color)
             p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
         else:
             track = QColor(text_color)
@@ -142,6 +144,17 @@ class MainWindow(QMainWindow):
         self.act_open_torrent = self._action("Open &Torrent File...", lambda: app.show_open_torrent(),
                                              shortcut="Ctrl+O")
         self.act_stop_seeding = self._action("Stop &Seeding", self.stop_seeding_selected)
+        self.act_playlist = self._action("Download &Playlist...", lambda: app.show_playlist(), "Videos",
+                                         "Ctrl+Shift+N", tip="Download a whole playlist or channel")
+        self.act_start_queue = self._action("&Start Queue", self.start_queue, "queue", icon_text="Start Queue",
+                                            tip="Start the downloads in the queue")
+        self.act_stop_queue = self._action("S&top Queue", lambda: self.manager.stop_queue(), "queue-stop",
+                                           icon_text="Stop Queue")
+        self.act_scheduler = self._action("Sc&heduler...", lambda: app.show_scheduler(), "scheduler",
+                                          icon_text="Scheduler", tip="Start or stop the queue at set times")
+        self.act_add_queue = self._action("Add to &Queue", lambda: self._set_queue(True))
+        self.act_remove_queue = self._action("Remove from Q&ueue", lambda: self._set_queue(False))
+        self.act_verify = self._action("&Verify Checksum...", self.verify_selected)
         self.act_resume = self._action("&Resume", self.resume_selected, "resume")
         self.act_pause = self._action("&Pause", self.pause_selected, "pause")
         self.act_delete = self._action("&Delete...", self.delete_selected, "delete", icon_text="Delete",
@@ -174,6 +187,7 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         m = bar.addMenu("&File")
         m.addAction(self.act_add)
+        m.addAction(self.act_playlist)
         m.addAction(self.act_open_torrent)
         m.addAction(self.act_open_dir)
         m.addSeparator()
@@ -181,9 +195,11 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_quit)
         m = bar.addMenu("&Downloads")
         for a in (self.act_resume, self.act_pause, self.act_stop_seeding, None, self.act_resume_all,
-                  self.act_pause_all, None, self.act_delete, self.act_clear):
+                  self.act_pause_all, None, self.act_start_queue, self.act_stop_queue, self.act_scheduler, None,
+                  self.act_delete, self.act_clear):
             m.addSeparator() if a is None else m.addAction(a)
         m = bar.addMenu("&Tools")
+        m.addAction(self.act_scheduler)
         m.addAction(self.act_options)
         m.addAction(self.act_extension)
         m = bar.addMenu("&Help")
@@ -197,7 +213,8 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         tb.setIconSize(QSize(30, 30))
         for a in (self.act_add, None, self.act_resume, self.act_pause, self.act_delete, None,
-                  self.act_pause_all, self.act_clear, None, self.act_options, self.act_extension):
+                  self.act_pause_all, self.act_clear, None, self.act_start_queue, self.act_stop_queue,
+                  self.act_scheduler, None, self.act_options, self.act_extension):
             tb.addSeparator() if a is None else tb.addAction(a)
         self.addToolBar(tb)
 
@@ -384,6 +401,10 @@ class MainWindow(QMainWindow):
             parts.append(f"{queued} queued")
         if seeding:
             parts.append(f"{seeding} seeding")
+        if mgr.queue_running:
+            parts.append("queue running")
+        elif self.app.next_scheduled_start():
+            parts.append(f"queue starts {self.app.next_scheduled_start()}")
         if active:
             parts.append(f"{human_size(sum(i.speed for i in active))}/s")
         parts.append(f"{len(mgr.items)} total")
@@ -448,10 +469,29 @@ class MainWindow(QMainWindow):
         self.act_pause_all.setEnabled(any(i.is_active or i.status == "queued" for i in self.manager.items))
         self.act_resume_all.setEnabled(any(i.status in ("paused", "failed") for i in self.manager.items))
         self.act_stop_seeding.setEnabled(any(i.seeding for i in sel))
+        pending = self.manager.queue_pending()
+        self.act_start_queue.setEnabled(any(i.status in ("paused", "failed") for i in pending)
+                                        or any(i.in_queue and i.status == "failed" for i in self.manager.items))
+        self.act_stop_queue.setEnabled(any(i.is_active or i.status == "queued" for i in pending))
 
     def resume_selected(self):
         for it in self.selected_items():
             self.manager.resume(it)
+
+    def start_queue(self):
+        if not self.manager.start_queue():
+            self.toast("The queue is empty. Use Download Later or Add to Queue to put downloads in it")
+
+    def _set_queue(self, on):
+        for it in self.selected_items():
+            if it.status != "completed":
+                self.manager.set_in_queue(it, on)
+
+    def verify_selected(self):
+        items = self.selected_items()
+        if items:
+            from .dialogs import VerifyDialog
+            VerifyDialog(self.app, items[0], self).exec()
 
     def stop_seeding_selected(self):
         for it in self.selected_items():
@@ -529,6 +569,13 @@ class MainWindow(QMainWindow):
         actions = [self.act_open, self.act_folder, None, self.act_resume, self.act_pause]
         if any(i.seeding for i in items):
             actions.append(self.act_stop_seeding)
+        unfinished = [i for i in items if i.status != "completed"]
+        if any(not i.in_queue for i in unfinished):
+            actions.append(self.act_add_queue)
+        if any(i.in_queue for i in unfinished):
+            actions.append(self.act_remove_queue)
+        if len(items) == 1 and first.kind == "http" and first.status == "completed":
+            actions.append(self.act_verify)
         actions += [None, self.act_copy_url, None, self.act_remove, self.act_remove_file]
         for a in actions:
             menu.addSeparator() if a is None else menu.addAction(a)

@@ -93,6 +93,48 @@ def extract_info(url: str, headers=None) -> dict:
         return ydl.sanitize_info(info)
 
 
+def extract_playlist(url: str) -> dict:
+    """List a playlist's videos without opening each one."""
+    opts = base_opts()
+    opts.update({"skip_download": True, "noplaylist": False, "extract_flat": "in_playlist"})
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info or info.get("_type") not in ("playlist", "multi_video"):
+        raise ValueError("This link is not a playlist. Use Add URL to download a single video.")
+    videos = []
+    for e in info.get("entries") or []:
+        if not e:
+            continue
+        link = e.get("webpage_url") or e.get("url") or ""
+        if not link.startswith(("http://", "https://")):
+            continue
+        videos.append({"url": link, "title": e.get("title") or link, "duration": e.get("duration")})
+    if not videos:
+        raise ValueError("No videos were found in this playlist.")
+    return {"title": info.get("title") or "Playlist", "uploader": info.get("uploader") or info.get("channel"),
+            "videos": videos}
+
+
+PLAYLIST_QUALITIES = [
+    # (label, format, merge_ext, ext, audio_mp3, needs_ffmpeg)
+    ("Best up to 1080p", "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
+     "mp4", "mp4", False, True),
+    ("Best up to 720p", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b",
+     "mp4", "mp4", False, True),
+    ("Best up to 480p", "bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba/b[height<=480]/b",
+     "mp4", "mp4", False, True),
+    ("Best single file (no ffmpeg needed)", "b[height<=1080]/b", None, "mp4", False, False),
+    ("Audio only · MP3", "ba/b", None, "mp3", True, True),
+    ("Audio only · M4A", "ba[ext=m4a]/ba/b", None, "m4a", False, False),
+]
+
+
+def playlist_choice(index):
+    label, fmt, merge_ext, ext, mp3, _ = PLAYLIST_QUALITIES[index]
+    return dict(kind="audio" if ext in ("mp3", "m4a") else "video", label=label, format=fmt,
+                merge_ext=merge_ext, ext=ext, size=None, audio_mp3=mp3)
+
+
 def pick_thumbnail(info):
     thumbs = [t for t in (info.get("thumbnails") or []) if t.get("url")]
     jpgs = [t for t in thumbs if ".jpg" in t["url"] and (t.get("width") or 0) <= 720]

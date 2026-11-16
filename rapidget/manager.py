@@ -21,11 +21,15 @@ class DownloadManager:
         self._dirty = True
         self.listeners = []          # callables(event, item) - called from worker threads!
         self._torrents = None
+        self.queue_running = False
         self._load()
         if settings["auto_update_ytdlp"]:
             from .ytdlp_update import start_background
             start_background()
         self._resume_seeding()
+        for it in self.items:
+            if it.kind == "http" and it.status == "completed" and it.checksum and it.checksum_state is None:
+                self.verify(it)
     def _load(self):
         try:
             with open(STATE_FILE) as f:
@@ -36,6 +40,8 @@ class DownloadManager:
             it = DownloadItem.from_dict(d)
             if it.status in ("probing", "downloading", "merging", "queued"):
                 it.status = "paused"
+            if it.checksum_state == "verifying":
+                it.checksum_state = None
             self.items.append(it)
 
     def save(self, force=False):
@@ -57,14 +63,15 @@ class DownloadManager:
             except Exception:
                 pass
     def add_http(self, url, headers=None, suggested_name=None, from_browser=False,
-                 directory=None, filename=None, start=True):
+                 directory=None, filename=None, start=True, checksum=None):
         it = DownloadItem(url, kind="http", headers=headers or {},
                           suggested_name=suggested_name, from_browser=from_browser)
         if directory and filename:
             it.directory, it.filename = directory, filename
             it.category = category_for(filename)
+        it.checksum = checksum
         if not start:
-            it.status = "paused"
+            it.status, it.in_queue = "paused", True
         with self._lock:
             self.items.insert(0, it)
         self._emit("added", it)
@@ -78,7 +85,7 @@ class DownloadManager:
                           directory=directory, filename=filename, category=category,
                           total=choice.get("size"))
         if not start:
-            it.status = "paused"
+            it.status, it.in_queue = "paused", True
         with self._lock:
             self.items.insert(0, it)
         self._emit("added", it)
@@ -116,12 +123,16 @@ class DownloadManager:
                           directory=directory, category="Torrents", torrent_files=meta.files,
                           file_priorities=list(priorities), total=sum(size for _, size in selected))
         if not start:
-            it.status = "paused"
+            it.status, it.in_queue = "paused", True
         with self._lock:
             self.items.insert(0, it)
         self._emit("added", it)
         self.schedule()
         return it
+
+    def apply_torrent_limits(self):
+        if self._torrents:
+            self._torrents.apply_limits()
 
     def stop_seeding(self, item):
         if item.seeding and self._torrents:
@@ -143,9 +154,63 @@ class DownloadManager:
     def _worker_done(self, item):
         with self._lock:
             self.workers.pop(item.id, None)
+        if item.status == "completed" and item.checksum and item.kind == "http":
+            self.verify(item)
         self._emit("finished" if item.status == "completed" else "changed", item)
         self.save(force=True)
         self.schedule()
+        self._check_queue_done()
+
+    def queue_pending(self):
+        return [it for it in self.items if it.in_queue and it.status not in ("completed", "failed")]
+
+    def set_in_queue(self, item, on):
+        item.in_queue = on
+        self._emit("changed", item)
+
+    def start_queue(self):
+        """Start every paused or failed item in the queue. Returns how many were started."""
+        started = 0
+        for it in self.items:
+            if it.in_queue and it.status in ("paused", "failed"):
+                it.status, it.error = "queued", None
+                started += 1
+        self.queue_running = bool(self.queue_pending())
+        self._emit("queue", None)
+        self.schedule()
+        return started
+
+    def stop_queue(self):
+        self.queue_running = False
+        for it in list(self.items):
+            if it.in_queue and (it.is_active or it.status == "queued"):
+                self.pause(it)
+        self._emit("queue", None)
+
+    def _check_queue_done(self):
+        verifying = any(it.checksum_state == "verifying" for it in self.items)
+        if self.queue_running and not self.queue_pending() and not verifying:
+            self.queue_running = False
+            self._emit("queue_done", None)
+
+    def verify(self, item):
+        from .checksum import verify_file
+        item.checksum_state, item.verify_progress = "verifying", 0.0
+        self._emit("changed", item)
+
+        def work():
+            def progress(frac):
+                item.verify_progress = frac
+            try:
+                item.checksum_actual = verify_file(item.path, item.checksum, progress)
+                item.checksum_state = "ok" if item.checksum_actual == item.checksum.lower() else "mismatch"
+            except (OSError, ValueError) as e:
+                item.checksum_state, item.checksum_actual = "mismatch", None
+                item.error = f"Couldn't check the file: {e}"
+            self._emit("verified", item)
+            self.save(force=True)
+            self._check_queue_done()
+        threading.Thread(target=work, daemon=True, name=f"verify-{item.id}").start()
 
     def schedule(self):
         with self._lock:
@@ -209,6 +274,7 @@ class DownloadManager:
             self._delete_files(item, include_final=delete_file)
         self._emit("removed", item)
         self.save(force=True)
+        self._check_queue_done()
 
     def _delete_files(self, item, include_final):
         paths = []

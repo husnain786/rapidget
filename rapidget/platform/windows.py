@@ -106,6 +106,18 @@ def open_file(path):
         return False
 
 
+def power_action(action):
+    """action: "sleep" or "shutdown"."""
+    try:
+        if action == "sleep":
+            ctypes.WinDLL("powrprof").SetSuspendState(False, True, False)
+        else:
+            subprocess.Popen(["shutdown", "/s", "/t", "0"])
+        return True
+    except OSError:
+        return False
+
+
 def show_in_folder(path):
     path = os.path.normpath(path)
     if os.path.exists(path):

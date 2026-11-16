@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import QAbstractTableModel, QDateTime, QLocale, QModelIndex, QSortFilterProxyModel, Qt
 
+from ..checksum import algorithm_name
 from ..utils import category_for, human_size, human_time
 from . import icons
 
@@ -41,6 +42,12 @@ def status_text(it):
         if it.status == "downloading" and frac is not None:
             return f"{frac * 100:.1f}% · {it.peers} peer{'s' if it.peers != 1 else ''}"
     if it.status == "completed":
+        if it.checksum_state == "verifying":
+            return f"Verifying {it.verify_progress * 100:.0f}%"
+        if it.checksum_state == "ok":
+            return "Complete · Verified"
+        if it.checksum_state == "mismatch":
+            return "Checksum failed"
         return "Complete"
     if it.status == "downloading":
         if frac is not None:
@@ -66,6 +73,18 @@ def torrent_tooltip(it):
     if it.status == "failed":
         lines.insert(0, it.error or "Unknown error")
     return "\n".join(lines)
+
+
+def checksum_tooltip(it):
+    algo = algorithm_name(it.checksum)
+    if it.checksum_state == "ok":
+        return f"{algo} matches:\n{it.checksum}"
+    if it.checksum_state == "mismatch":
+        if not it.checksum_actual:
+            return it.error or "Couldn't check the file"
+        return (f"The file is damaged or not the one expected.\nExpected {algo}: {it.checksum}\n"
+                f"Actual: {it.checksum_actual}")
+    return f"Checking {algo}"
 
 
 class DownloadModel(QAbstractTableModel):
@@ -103,6 +122,8 @@ class DownloadModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DecorationRole and col == NAME:
             return icons.file_icon(it.filename or it.suggested_name or "", item_category(it))
         if role == Qt.ItemDataRole.ToolTipRole:
+            if col == STATUS and it.status == "completed" and it.checksum_state:
+                return checksum_tooltip(it)
             if col == STATUS and it.kind == "torrent":
                 return torrent_tooltip(it)
             if col == STATUS and it.status == "failed":
@@ -172,7 +193,7 @@ class DownloadModel(QAbstractTableModel):
     def refresh(self):
         """Repaint rows whose progress, speed or ETA may have moved."""
         for row, it in enumerate(self.items):
-            if it.status != "completed" or it.speed or it.seeding:
+            if it.status != "completed" or it.speed or it.seeding or it.checksum_state == "verifying":
                 self.dataChanged.emit(self.index(row, SIZE), self.index(row, ADDED))
 
 
@@ -201,4 +222,6 @@ def matches(it, key):
         return it.status == "completed"
     if key == "unfinished":
         return it.status != "completed"
+    if key == "queue":
+        return it.in_queue and it.status != "completed"
     return item_category(it) == key

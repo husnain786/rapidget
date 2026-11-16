@@ -191,6 +191,11 @@ def open_file(path):
     return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
 
+def power_action(action):
+    """action: "sleep" or "shutdown". logind allows both for the active local user."""
+    return QProcess.startDetached("systemctl", ["suspend" if action == "sleep" else "poweroff"])[0]
+
+
 def show_in_folder(path):
     if os.path.exists(path):
         msg = QDBusMessage.createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",

@@ -11,6 +11,7 @@ PERSISTED = (
     "status", "error", "created", "finished", "resumable", "segments", "headers",
     "from_browser", "video_format", "merge_ext", "audio_mp3", "title", "suggested_name",
     "category", "info_hash", "torrent_files", "file_priorities", "uploaded", "seeding",
+    "in_queue", "checksum", "checksum_state", "checksum_actual",
 )
 
 
@@ -34,6 +35,10 @@ class DownloadItem:
         self.segments = []               # [[start, end, done], ...]
         self.headers = {}
         self.from_browser = False
+        self.in_queue = False            # part of the queue that "Start Queue" and the scheduler run
+        self.checksum = None             # expected hex digest; the algorithm follows from its length
+        self.checksum_state = None       # None | "verifying" | "ok" | "mismatch"
+        self.checksum_actual = None
         # video-only
         self.video_format = None
         self.merge_ext = None
@@ -52,6 +57,7 @@ class DownloadItem:
         self.peers = 0
         self.seeds = 0
         self.detail = None
+        self.verify_progress = 0.0
         self.seg_lock = threading.Lock()
         for k, v in kw.items():
             setattr(self, k, v)

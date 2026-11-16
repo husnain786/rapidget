@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFormLayout, 
                                QRadioButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .. import platform
+from .. import checksum, platform
 from ..config import ffmpeg_path
 from ..engine import DEFAULT_UA, friendly_error, probe
 from ..utils import category_for, human_size, human_time, sanitize_filename, unique_path
@@ -226,6 +226,23 @@ class DownloadPopup(QDialog):
         pick.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         pick.clicked.connect(self._pick_folder)
         fields.addRow("Save to:", self._with_button(self.folder_edit, pick))
+
+        self.sum_edit = QLineEdit(placeholderText="Optional: paste a SHA-256 to check the file when it finishes")
+        self.sum_edit.setClearButtonEnabled(True)
+        self.sum_edit.setToolTip("MD5, SHA-1, SHA-256 and SHA-512 work too")
+        self.sum_hint = QLabel(wordWrap=True)
+        self.sum_hint.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        self.sum_hint.hide()
+        sum_box = QWidget()
+        sum_col = QVBoxLayout(sum_box)
+        sum_col.setContentsMargins(0, 0, 0, 0)
+        sum_col.setSpacing(3)
+        sum_col.addWidget(self.sum_edit)
+        sum_col.addWidget(self.sum_hint)
+        fields.addRow("Checksum:", sum_box)
+        self.fields = fields
+        fields.setRowVisible(sum_box, False)
+        self.sum_box = sum_box
         box.addLayout(fields)
 
         self.quality_group = QButtonGroup(self)
@@ -331,7 +348,32 @@ class DownloadPopup(QDialog):
         self.name_edit.setText(name)
         self.name_edit.textChanged.connect(self._on_name_changed)
         self._set_folder(self._category_dir(cat))
+        self.fields.setRowVisible(self.sum_box, True)
+        if checksum.wants_auto_check(name):
+            self._find_checksum(name)
         self._ready()
+
+    def _find_checksum(self, name):
+        self._sum_hint("Looking for a published checksum on the server...")
+        url, headers = self.url, self.headers
+
+        def done(found, _err):
+            if self.closed:
+                return
+            if found and not self.sum_edit.text().strip():
+                digest, source = found
+                self.sum_edit.setText(digest)
+                self.sum_edit.setCursorPosition(0)
+                self._sum_hint(f"Found in {source} on the server. The file is checked when it finishes.")
+            elif not self.sum_edit.text().strip():
+                self._sum_hint("No checksum found on the server. Paste one from the download page to check "
+                               "the file.")
+        run_in_thread(lambda: checksum.find_published(url, name, headers), done)
+
+    def _sum_hint(self, text):
+        self.sum_hint.setText(text)
+        self.sum_hint.setStyleSheet("")
+        self.sum_hint.setVisible(bool(text))
 
     def _load_video(self, from_page=False):
         from ..video import extract_info
@@ -480,11 +522,19 @@ class DownloadPopup(QDialog):
             return
         name = self.name_edit.text().strip()
         if self.kind == "file":
+            try:
+                digest = checksum.normalize(self.sum_edit.text())
+            except ValueError as e:
+                self.sum_hint.setText(str(e))
+                self.sum_hint.setStyleSheet(f"color: {icons.RED.name()};")
+                self.sum_hint.show()
+                self.sum_edit.setFocus()
+                return
             name = sanitize_filename(name or self.suggested_name or "download", "download")
             path = unique_path(folder, name)
             mgr.add_http(self.url, headers=self.headers, suggested_name=name, from_browser=True,
                          directory=os.path.dirname(path), filename=os.path.basename(path),
-                         start=start_now)
+                         start=start_now, checksum=digest)
         else:
             ch = self.selected
             if not ch:

@@ -1,5 +1,6 @@
 """Application: single instance, browser bridge, download manager, tray and timers."""
 
+import datetime
 import getpass
 import hashlib
 import json
@@ -66,6 +67,8 @@ class RapidGetApp(QApplication):
         self._told_background = False
         self._told_old_extension = False
         self._ticks = 0
+        self._schedule_minute = None
+        self._countdown = None
 
     def forward_to_running(self, args):
         """Hand args to an already running instance. True if one was found."""
@@ -150,6 +153,9 @@ class RapidGetApp(QApplication):
         self.tray_menu.addAction("Pause All", self.manager.pause_all)
         self.tray_menu.addAction("Resume All", self.manager.resume_all)
         self.tray_menu.addSeparator()
+        self.tray_menu.addAction("Start Queue", self.manager.start_queue)
+        self.tray_menu.addAction("Stop Queue", self.manager.stop_queue)
+        self.tray_menu.addSeparator()
         self.tray_menu.addAction("Quit", self.really_quit)
         self.tray = QSystemTrayIcon(icons.app_icon(), self)
         self.tray.setToolTip(APP_NAME)
@@ -182,6 +188,7 @@ class RapidGetApp(QApplication):
 
     def _tick(self):
         self.manager.tick()
+        self._check_schedule()
         if self.window and self.window.isVisible():
             self.window.refresh()
         self._ticks += 1
@@ -190,6 +197,50 @@ class RapidGetApp(QApplication):
                 self.manager.save()
             except OSError:
                 pass
+
+    def _check_schedule(self):
+        now = datetime.datetime.now()
+        minute = now.strftime("%Y-%m-%d %H:%M")
+        if minute == self._schedule_minute:
+            return
+        self._schedule_minute = minute
+        s, hm = self.settings, now.strftime("%H:%M")
+        if s["schedule_start"] and hm == s["schedule_start_time"] and now.weekday() in s["schedule_days"]:
+            if self.manager.start_queue():
+                platform.notify("Queue started", "The scheduler started your queued downloads.",
+                                on_click=self.present_window, tag="queue")
+        if s["schedule_stop"] and hm == s["schedule_stop_time"] and self.manager.queue_running:
+            self.manager.stop_queue()
+            platform.notify("Queue stopped", "The scheduler paused your queued downloads.",
+                            on_click=self.present_window, tag="queue")
+
+    def next_scheduled_start(self):
+        """Short text like "today 02:00" for the status bar, or None."""
+        s = self.settings
+        if not s["schedule_start"] or not s["schedule_days"]:
+            return None
+        now = datetime.datetime.now()
+        hour, minute = map(int, s["schedule_start_time"].split(":"))
+        for offset in range(8):
+            day = now + datetime.timedelta(days=offset)
+            at = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if at > now and day.weekday() in s["schedule_days"]:
+                when = {0: "today", 1: "tomorrow"}.get(offset, at.strftime("%a"))
+                return f"{when} {s['schedule_start_time']}"
+        return None
+
+    def _on_queue_done(self):
+        action = self.settings["queue_done_action"]
+        if action in ("sleep", "shutdown"):
+            from .qt.dialogs import PowerCountdown
+            self._countdown = PowerCountdown(action, lambda: platform.power_action(action))
+            self._countdown.show()
+            QTimer.singleShot(80, lambda: platform.raise_window(self._countdown))
+        elif action == "quit":
+            self.really_quit()
+        else:
+            platform.notify("Queue finished", "All downloads in the queue are done.",
+                            on_click=self.present_window, tag="queue")
 
     def present_window(self):
         if not self.window:
@@ -217,6 +268,18 @@ class RapidGetApp(QApplication):
     def _on_manager_event(self, event, item):
         if self.window:
             self.window.on_manager_event(event, item)
+        if event == "queue_done":
+            self._on_queue_done()
+            return
+        if event == "verified":
+            if item.checksum_state == "ok":
+                platform.notify("Checksum OK", f"{item.display_name} is complete and not damaged.",
+                                tag=f"sum-{item.id}")
+            else:
+                platform.notify("Checksum failed", f"{item.display_name} is damaged or not the expected file. "
+                                "Delete it and download it again.", on_click=self.present_window,
+                                tag=f"sum-{item.id}")
+            return
         if not self.settings["notify_on_complete"]:
             return
         if event == "finished":
@@ -294,6 +357,14 @@ class RapidGetApp(QApplication):
             return
         from .qt.dialogs import AddUrlDialog
         self._show_dialog("add", lambda parent: AddUrlDialog(self, parent))
+
+    def show_playlist(self, url=""):
+        from .qt.playlist import PlaylistDialog
+        return self._show_popup(PlaylistDialog(self, url))
+
+    def show_scheduler(self):
+        from .qt.dialogs import SchedulerDialog
+        self._show_dialog("scheduler", lambda parent: SchedulerDialog(self, parent))
 
     def show_preferences(self):
         from .qt.dialogs import PreferencesDialog

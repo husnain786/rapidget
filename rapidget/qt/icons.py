@@ -266,6 +266,37 @@ def _torrents(p):
     p.drawRect(QRectF(17.5, 2, 5, 4))
 
 
+def _list_lines(p, color):
+    p.setPen(_pen(color, 2.2))
+    for y in (6, 11, 16):
+        p.drawLine(QPointF(3, y), QPointF(11, y))
+    p.setPen(Qt.PenStyle.NoPen)
+
+
+def _queue(p):
+    _list_lines(p, SLATE)
+    p.setBrush(GREEN)
+    p.drawEllipse(QRectF(11, 9, 12, 12))
+    p.setBrush(WHITE)
+    p.drawPolygon(_poly((15.5, 12), (20, 15), (15.5, 18)))
+
+
+def _queue_stop(p):
+    _list_lines(p, SLATE)
+    p.setBrush(RED)
+    p.drawEllipse(QRectF(11, 9, 12, 12))
+    p.setBrush(WHITE)
+    p.drawRect(QRectF(14.5, 12.5, 5, 5))
+
+
+def _scheduler(p):
+    _disc(p, BLUE)
+    p.setBrush(WHITE)
+    p.drawEllipse(QRectF(4, 4, 16, 16))
+    p.setPen(_pen(BLUE, 2.0))
+    p.drawPolyline(_poly((12, 7), (12, 12), (15.5, 14)))
+
+
 def _unfinished(p):
     p.setPen(_pen(AMBER, 2.4))
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -328,7 +359,8 @@ _PAINTERS = {
     "delete-completed": _delete_completed, "options": _options, "extension": _extension,
     "all": _all, "Compressed": _compressed, "Documents": _documents, "Music": _music,
     "Programs": _programs, "Videos": _videos, "Images": _images, "Other": _other,
-    "Torrents": _torrents, "unfinished": _unfinished, "finished": _finished, "folder": _folder, "copy": _copy,
+    "Torrents": _torrents, "queue": _queue, "queue-stop": _queue_stop, "scheduler": _scheduler,
+    "unfinished": _unfinished, "finished": _finished, "folder": _folder, "copy": _copy,
     "error": _error, "warning": _warning, "info": _info,
 }
 

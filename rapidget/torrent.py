@@ -148,8 +148,15 @@ class TorrentSession:
             "enable_natpmp": True,
             "alert_mask": lt.alert_category.status | lt.alert_category.error | lt.alert_category.storage,
         })
+        self.apply_limits()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="torrent-session")
         self._thread.start()
+
+    def apply_limits(self):
+        self.ses.apply_settings({
+            "download_rate_limit": int(self.settings["torrent_down_limit"]) * 1024,
+            "upload_rate_limit": int(self.settings["torrent_up_limit"]) * 1024,
+        })
 
     def _loop(self):
         last_seed_check = 0.0
