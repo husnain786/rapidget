@@ -4,11 +4,13 @@ import os
 import sys
 import threading
 import time
-from pathlib import Path
 
-VENDOR = Path(__file__).resolve().parent.parent / "vendor"
-if VENDOR.is_dir() and str(VENDOR) not in sys.path:
-    sys.path.insert(0, str(VENDOR))
+from .ytdlp_update import VENDOR, active_dir
+
+# A newer yt-dlp downloaded at runtime goes in front of the bundled one
+for _path in (VENDOR, active_dir()):
+    if _path and _path.is_dir() and str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import yt_dlp  # noqa: E402
 from yt_dlp.utils import DownloadCancelled  # noqa: E402

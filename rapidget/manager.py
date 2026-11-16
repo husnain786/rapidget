@@ -21,6 +21,9 @@ class DownloadManager:
         self._dirty = True
         self.listeners = []          # callables(event, item) - called from worker threads!
         self._load()
+        if settings["auto_update_ytdlp"]:
+            from .ytdlp_update import start_background
+            start_background()
     def _load(self):
         try:
             with open(STATE_FILE) as f:

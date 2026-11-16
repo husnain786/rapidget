@@ -32,6 +32,7 @@ DEFAULTS = {
     "notify_on_complete": True,
     "browser_capture": True,     # accept downloads sent by the browser extension
     "confirm_downloads": True,   # show the "Download File Info" window for browser downloads
+    "auto_update_ytdlp": True,   # fetch new yt-dlp releases from PyPI into DATA_DIR
 }
 
 
