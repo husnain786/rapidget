@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RapidGet for Ubuntu</title>
+<style>
+  :root { --bg: #fafafa; --fg: #1f2328; --muted: #59636e; --card: #fff; --line: #d1d9e0; --accent: #0969da; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #3d444d; --accent: #4493f8; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { margin: 0 0 4px; font-size: 2rem; }
+  h2 { margin-top: 36px; font-size: 1.2rem; }
+  p.lead { margin-top: 0; color: var(--muted); }
+  a { color: var(--accent); }
+  .button { display: inline-block; padding: 10px 18px; border-radius: 8px; background: var(--accent);
+            color: #fff; text-decoration: none; font-weight: 600; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+        overflow-x: auto; font-size: 14px; }
+  .small { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RapidGet</h1>
+  <p class="lead">A fast download manager for Ubuntu, with a video downloader and a Chrome/Brave extension.</p>
+
+  <h2>Install</h2>
+  <p><a class="button" href="pool/main/@DEB@">Download RapidGet @VERSION@ (.deb)</a></p>
+  <p>Open the file with App Center, or run:</p>
+  <pre>sudo apt install ./@DEB@</pre>
+  <p class="small">Installing the package also adds this update source, so new versions arrive with the normal Ubuntu updates.</p>
+
+  <h2>Install from the terminal</h2>
+  <pre>sudo curl -fsSLo /usr/share/keyrings/rapidget-archive-keyring.gpg \
+  @APT_URL@/rapidget-archive-keyring.gpg
+printf '%s\n' 'Types: deb' 'URIs: @APT_URL@' 'Suites: stable' 'Components: main' \
+  'Architectures: amd64' 'Signed-By: /usr/share/keyrings/rapidget-archive-keyring.gpg' |
+  sudo tee /etc/apt/sources.list.d/rapidget.sources &gt;/dev/null
+sudo apt update &amp;&amp; sudo apt install rapidget</pre>
+
+  <p class="small">Source code and release notes: <a href="https://github.com/husnain786/rapidget">github.com/husnain786/rapidget</a></p>
+</main>
+</body>
+</html>

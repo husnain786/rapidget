@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Number of recent releases kept in the APT repository
+  KEEP_RELEASES: 3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Same Ubuntu as the users, so the bundled .so files and .pyc match their Python
+    container: ubuntu:26.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates python3 python3-venv python3-cairo \
+            apt-utils gnupg fakeroot gh
+
+      - uses: actions/checkout@v5
+
+      - name: Check that the tag matches the version
+        run: |
+          app=$(python3 -c "import rapidget; print(rapidget.VERSION)")
+          ext=$(python3 -c "import json; print(json.load(open('extension/manifest.json'))['version'])")
+          if [ "v$app" != "$GITHUB_REF_NAME" ] || [ "$app" != "$ext" ]; then
+            echo "Tag $GITHUB_REF_NAME, app $app, extension $ext must all match" >&2
+            exit 1
+          fi
+
+      - name: Bundle yt-dlp
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet --target vendor "yt-dlp[default]"
+
+      - name: Build .deb
+        run: tools/build_deb.sh
+
+      - name: Create GitHub release
+        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "RapidGet ${GITHUB_REF_NAME#v}" --generate-notes
+
+      - name: Build APT repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          mkdir debs
+          gh release list --exclude-drafts --exclude-pre-releases --limit "$KEEP_RELEASES" \
+            --json tagName --jq '.[].tagName' |
+            while read -r tag; do gh release download "$tag" --pattern '*.deb' --dir debs; done
+          export GNUPGHOME="$(mktemp -d)"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          tools/build_apt_repo.sh site debs/*.deb
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

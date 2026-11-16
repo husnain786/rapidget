@@ -5,9 +5,15 @@ set -e
 DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 VERSION=$(/usr/bin/python3 -c "import sys; sys.path.insert(0, '$DIR'); import rapidget; print(rapidget.VERSION)")
 PKG="rapidget_${VERSION}_amd64"
+APT_URL="${APT_URL:-https://husnain786.github.io/rapidget}"
 BUILD="$(mktemp -d)"
 ROOT="$BUILD/$PKG"
 trap 'rm -rf "$BUILD"' EXIT
+
+if [ ! -d "$DIR/vendor/yt_dlp" ]; then
+  echo "vendor/yt_dlp is missing, run ./install.sh first" >&2
+  exit 1
+fi
 
 echo "==> Building $PKG.deb"
 /usr/bin/python3 "$DIR/tools/make_icons.py" >/dev/null
@@ -16,8 +22,14 @@ echo "==> Building $PKG.deb"
 mkdir -p "$ROOT/opt/rapidget"
 for d in bin rapidget vendor data extension; do cp -a "$DIR/$d" "$ROOT/opt/rapidget/"; done
 cp "$DIR/README.md" "$ROOT/opt/rapidget/"
+# pip's console scripts and man pages carry the build machine's interpreter path
+rm -rf "$ROOT/opt/rapidget/vendor/bin" "$ROOT/opt/rapidget/vendor/share"
 find "$ROOT/opt/rapidget" -name __pycache__ -type d -prune -exec rm -rf {} +
 chmod 755 "$ROOT/opt/rapidget/bin/rapidget"
+
+# /opt is read-only for users, so ship the bytecode or every start recompiles yt-dlp
+/usr/bin/python3 -m compileall -q -j0 -s "$ROOT" -p / \
+  "$ROOT/opt/rapidget/rapidget" "$ROOT/opt/rapidget/vendor" >/dev/null
 
 # Command, menu entry, icons, start at login
 mkdir -p "$ROOT/usr/bin" "$ROOT/usr/share/applications" "$ROOT/etc/xdg/autostart"
@@ -38,6 +50,7 @@ Terminal=false
 Categories=Network;FileTransfer;GTK;
 Keywords=download;idm;video;youtube;manager;
 StartupNotify=true
+StartupWMClass=io.github.rapidget.RapidGet
 EOF
 cat > "$ROOT/etc/xdg/autostart/rapidget.desktop" <<EOF
 [Desktop Entry]
@@ -47,6 +60,19 @@ Exec=/usr/bin/rapidget --background
 Icon=rapidget
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
+EOF
+
+# APT source, so later versions arrive through the normal Ubuntu updates
+install -Dm644 "$DIR/data/rapidget-archive-keyring.gpg" \
+  "$ROOT/usr/share/keyrings/rapidget-archive-keyring.gpg"
+mkdir -p "$ROOT/etc/apt/sources.list.d"
+cat > "$ROOT/etc/apt/sources.list.d/rapidget.sources" <<EOF
+Types: deb
+URIs: $APT_URL
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/rapidget-archive-keyring.gpg
 EOF
 
 # Clean permissions (dirs 755, files 644, scripts keep +x)
@@ -78,6 +104,7 @@ command -v update-desktop-database >/dev/null && update-desktop-database -q /usr
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
 exit 0
 EOF
+printf "%s\n" /etc/xdg/autostart/rapidget.desktop /etc/apt/sources.list.d/rapidget.sources > "$ROOT/DEBIAN/conffiles"
 cp "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/postrm"
 chmod 755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/postrm"
 
