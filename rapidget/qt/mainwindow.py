@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFram
                                QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QToolBar,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, BRIDGE_PORT
+from .. import APP_NAME, BRIDGE_PORT, updater
 from ..config import ffmpeg_path
 from ..utils import human_size
 from . import icons
@@ -204,6 +204,8 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_extension)
         m = bar.addMenu("&Help")
         m.addAction(self.act_extension)
+        if updater.supported():
+            m.addAction(self._action("Check for &Updates...", lambda: self.app.check_for_updates(manual=True)))
         m.addAction(self.act_about)
 
     def _build_toolbar(self):

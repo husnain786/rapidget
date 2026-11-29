@@ -1,6 +1,7 @@
 """Add URL, Preferences, Browser Extension Setup and About dialogs."""
 
 import os
+import sys
 
 from PySide6.QtCore import Qt, QTime, QTimer
 from PySide6.QtGui import QGuiApplication, QPalette
@@ -8,13 +9,16 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QSpinBox, QTimeEdit, QToolButton, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, BRIDGE_PORT, VERSION, checksum, platform
+from .. import APP_NAME, BRIDGE_PORT, VERSION, checksum, platform, updater
 from ..torrent import INSTALL_HINT as TORRENT_HINT
 from ..torrent import available as torrent_available
 from . import icons
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EXTENSION_DIR = os.path.join(PROJECT_DIR, "extension")
+if getattr(sys, "frozen", False):
+    EXTENSION_DIR = os.path.join(os.path.dirname(sys.executable), "extension")
+else:
+    EXTENSION_DIR = os.path.join(PROJECT_DIR, "extension")
 HOMEPAGE = "https://github.com/husnain786/rapidget"
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DONE_ACTIONS = [("nothing", "Do nothing"), ("quit", "Quit RapidGet"), ("sleep", "Put the computer to sleep"),
@@ -153,6 +157,13 @@ class PreferencesDialog(QDialog):
         auto.toggled.connect(self._set_autostart)
         form.addRow(auto)
         box.addWidget(integration)
+
+        if updater.supported():
+            updates = QGroupBox("Updates")
+            form = QFormLayout(updates)
+            self._check(form, "Check for new versions of RapidGet", "check_app_updates",
+                        "Once a day, from the project's GitHub releases")
+            box.addWidget(updates)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)

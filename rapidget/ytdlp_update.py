@@ -21,7 +21,9 @@ from pathlib import Path
 
 from .config import DATA_DIR
 
-VENDOR = Path(__file__).resolve().parent.parent / "vendor"
+FROZEN = getattr(sys, "frozen", False)
+# The Windows build ships yt-dlp as plain .py files in the bundle folder.
+VENDOR = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent / "vendor"
 ROOT = DATA_DIR / "yt-dlp"
 CURRENT = ROOT / "current"          # name of the active version directory
 STAMP = ROOT / "last-check"
@@ -102,15 +104,30 @@ def _unpack(wheel, dest, top):
                     z.extract(m, dest)
 
 
-def _imports(path, expected):
-    code = ("import sys; sys.path[:0] = sys.argv[1:3]; import yt_dlp, yt_dlp_ejs; "
-            "print(yt_dlp.version.__version__)")
+def import_check(args):
+    """Entry point for the frozen app's --check-ytdlp <version> [dir]. Returns an exit code."""
+    expected, *paths = args
+    sys.path[:0] = [p for p in paths if p]
     try:
-        r = subprocess.run([sys.executable, "-I", "-c", code, str(path), str(VENDOR)],
-                           capture_output=True, text=True, timeout=120)
+        import yt_dlp
+        import yt_dlp_ejs  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return 1
+    return 0 if yt_dlp.version.__version__ == expected else 1
+
+
+def _imports(path, expected):
+    if FROZEN:
+        # sys.executable is RapidGet.exe here, so ask it to run the check instead of Qt
+        cmd = [sys.executable, "--check-ytdlp", expected, str(path)]
+    else:
+        code = ("import sys; sys.path[:0] = sys.argv[1:3]; import yt_dlp, yt_dlp_ejs; "
+                "sys.exit(yt_dlp.version.__version__ != sys.argv[3])")
+        cmd = [sys.executable, "-I", "-c", code, str(path), str(VENDOR), expected]
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=120).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return r.returncode == 0 and r.stdout.strip() == expected
 
 
 def _prune(keep_name):

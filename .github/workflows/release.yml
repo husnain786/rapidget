@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Manual runs only build the Windows installer as a workflow artifact, for testing.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,9 +18,81 @@ concurrency:
 env:
   # Number of recent releases kept in the APT repository
   KEEP_RELEASES: 3
+  FFMPEG_VERSION: "9.1"
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          # libtorrent has no Windows wheels for newer Pythons yet
+          python-version: "3.13"
+
+      - name: Check that the tag matches the version
+        if: github.event_name == 'push'
+        run: |
+          app=$(python -c "import rapidget; print(rapidget.VERSION)")
+          if [ "v$app" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME and app $app must match" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: python -m pip install --quiet pyinstaller pillow pyside6 libtorrent "yt-dlp[default]"
+
+      - name: Build RapidGet.exe
+        run: |
+          mkdir -p build
+          python tools/windows/make_ico.py build/rapidget.ico
+          pyinstaller --noconfirm --distpath dist --workpath build/pyinstaller tools/windows/rapidget.spec
+          cp -r extension dist/RapidGet/extension
+
+      - name: Add ffmpeg
+        run: |
+          name="ffmpeg-$FFMPEG_VERSION-essentials_build"
+          curl -fsSL -o build/ffmpeg.zip \
+            "https://github.com/GyanD/codexffmpeg/releases/download/$FFMPEG_VERSION/$name.zip"
+          echo "$FFMPEG_SHA256  build/ffmpeg.zip" | sha256sum -c -
+          python - "$name" <<'PY'
+          import sys, zipfile
+          name = sys.argv[1]
+          with zipfile.ZipFile("build/ffmpeg.zip") as z:
+              for src, dest in ((f"{name}/bin/ffmpeg.exe", "ffmpeg.exe"), (f"{name}/LICENSE", "ffmpeg-LICENSE.txt")):
+                  with z.open(src) as f, open(f"dist/RapidGet/{dest}", "wb") as out:
+                      out.write(f.read())
+          PY
+
+      - name: Check that the bundled yt-dlp loads
+        shell: pwsh
+        run: |
+          $v = python -c "import yt_dlp; print(yt_dlp.version.__version__)"
+          $p = Start-Process dist\RapidGet\RapidGet.exe -ArgumentList '--check-ytdlp', $v -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "RapidGet.exe could not import yt-dlp $v" }
+
+      - name: Build installer
+        run: |
+          version=$(python -c "import rapidget; print(rapidget.VERSION)")
+          iscc=$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
+          if [ ! -x "$iscc" ]; then choco install innosetup --no-progress -y; fi
+          "$iscc" -Q "-DAppVersion=$version" tools/windows/rapidget.iss
+          cd dist
+          sha256sum "RapidGet-Setup-$version.exe" > "RapidGet-Setup-$version.exe.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/RapidGet-Setup-*
+
   build:
+    needs: windows
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Same Ubuntu as the users, so the bundled .so files and .pyc match their Python
     container: ubuntu:26.04
@@ -52,8 +126,15 @@ jobs:
       - name: Build .deb
         run: tools/build_deb.sh
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+
       - name: Create GitHub release
-        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "RapidGet ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/RapidGet-Setup-* \
+            --title "RapidGet ${GITHUB_REF_NAME#v}" --generate-notes
 
       - name: Build APT repository
         env:

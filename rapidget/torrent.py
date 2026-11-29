@@ -8,6 +8,7 @@ seeding doesn't count against the active download limit.
 """
 
 import os
+import sys
 import threading
 import time
 import urllib.parse
@@ -21,7 +22,10 @@ except ImportError:
     lt = None
 
 TORRENT_DIR = DATA_DIR / "torrents"
-INSTALL_HINT = "Torrent support needs libtorrent. Install it with: sudo apt install python3-libtorrent"
+if sys.platform == "win32":
+    INSTALL_HINT = "Torrent support could not be loaded (libtorrent is missing)."
+else:
+    INSTALL_HINT = "Torrent support needs libtorrent. Install it with: sudo apt install python3-libtorrent"
 CHECKING = ("checking_files", "checking_resume_data", "queued_for_checking", "allocating")
 
 

@@ -7,13 +7,14 @@ import json
 import os
 import signal
 import sys
+import time
 import urllib.parse
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import APP_ID, APP_NAME, VERSION, platform
+from . import APP_ID, APP_NAME, VERSION, platform, updater
 from .config import DATA_DIR, Settings
 from .manager import DownloadManager
 from .qt import icons, tasks, theme
@@ -69,6 +70,7 @@ class RapidGetApp(QApplication):
         self._ticks = 0
         self._schedule_minute = None
         self._countdown = None
+        self._update_dialog = None
 
     def forward_to_running(self, args):
         """Hand args to an already running instance. True if one was found."""
@@ -97,6 +99,11 @@ class RapidGetApp(QApplication):
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self._tick)
         self.timer.start()
+        if updater.supported():
+            QTimer.singleShot(5000, self.check_for_updates)
+            self.update_timer = QTimer(self, interval=24 * 3600 * 1000)
+            self.update_timer.timeout.connect(self.check_for_updates)
+            self.update_timer.start()
         self.handle_args(args)
 
     def _listen(self):
@@ -241,6 +248,33 @@ class RapidGetApp(QApplication):
         else:
             platform.notify("Queue finished", "All downloads in the queue are done.",
                             on_click=self.present_window, tag="queue")
+
+    def check_for_updates(self, manual=False):
+        if self._update_dialog and self._update_dialog.isVisible():
+            self._update_dialog.raise_()
+            self._update_dialog.activateWindow()
+            return
+        if not manual and (not self.settings["check_app_updates"]
+                           or time.time() < self.settings["update_remind_after"]):
+            return
+        tasks.run_in_thread(updater.check, lambda release, err: self._on_update_checked(release, err, manual))
+
+    def _on_update_checked(self, release, err, manual):
+        parent = self.window if self.window and self.window.isVisible() else None
+        if err is not None:
+            if manual:
+                QMessageBox.warning(parent, "Check for Updates", f"Couldn't check for updates: {err}")
+            return
+        if release is None:
+            if manual:
+                QMessageBox.information(parent, "Check for Updates",
+                                        f"You have the latest version of {APP_NAME} ({VERSION}).")
+            return
+        if self._update_dialog and self._update_dialog.isVisible():
+            return
+        from .qt.update import UpdateDialog
+        self._update_dialog = self._show_popup(UpdateDialog(self, release))
+        QTimer.singleShot(80, lambda: platform.raise_window(self._update_dialog, keep_above=False))
 
     def present_window(self):
         if not self.window:
