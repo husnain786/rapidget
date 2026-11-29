@@ -21,6 +21,7 @@ class DownloadManager:
         self._dirty = True
         self.listeners = []          # callables(event, item) - called from worker threads!
         self._torrents = None
+        self._cleanups = []
         self.queue_running = False
         self._load()
         if settings["auto_update_ytdlp"]:
@@ -154,6 +155,8 @@ class DownloadManager:
     def _worker_done(self, item):
         with self._lock:
             self.workers.pop(item.id, None)
+            if item not in self.items:
+                return  # removed while running; remove() cleans up its files
         if item.status == "completed" and item.checksum and item.kind == "http":
             self.verify(item)
         self._emit("finished" if item.status == "completed" else "changed", item)
@@ -263,18 +266,32 @@ class DownloadManager:
             w = self.workers.pop(item.id, None)
             if item in self.items:
                 self.items.remove(item)
-        if w:
-            w.stop()
-            w.join(timeout=5)
+        was_done = item.status == "completed"
         if item.kind == "torrent":
             self.stop_seeding(item)
-            from .torrent import delete_torrent_files
-            delete_torrent_files(item, include_data=item.status != "completed" or delete_file)
-        elif item.status != "completed" or delete_file:
-            self._delete_files(item, include_final=delete_file)
         self._emit("removed", item)
         self.save(force=True)
         self._check_queue_done()
+
+        def cleanup():
+            if w:
+                # A stalled connection can take a while to notice the stop, and the worker
+                # may still write or rename files until it exits.
+                w.stop()
+                w.join()
+            if item.kind == "torrent":
+                from .torrent import delete_torrent_files
+                delete_torrent_files(item, include_data=not was_done or delete_file)
+            elif not was_done or delete_file:
+                finished_late = item.status == "completed"
+                self._delete_files(item, include_final=delete_file or finished_late)
+
+        if w:
+            t = threading.Thread(target=cleanup, daemon=True, name=f"remove-{item.id}")
+            self._cleanups = [c for c in self._cleanups if c.is_alive()] + [t]
+            t.start()
+        else:
+            cleanup()
 
     def _delete_files(self, item, include_final):
         paths = []
@@ -317,6 +334,8 @@ class DownloadManager:
             w.stop()
         for w in workers:
             w.join(timeout=5)
+        for t in self._cleanups:
+            t.join(timeout=5)
         if self._torrents:
             self._torrents.shutdown()
         self.save(force=True)
