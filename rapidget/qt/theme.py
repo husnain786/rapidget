@@ -41,7 +41,9 @@ def palette_for(scheme):
 def _stylesheet(colors):
     # Buttons marked with setProperty("primary", True) get the accent color.
     accent = QColor(colors[R.Highlight])
+    # The GTK theme puts a red cross on Cancel, which reads as the delete button.
     return f"""
+QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
 QPushButton[primary="true"] {{
     background: {accent.name()}; color: {colors[R.HighlightedText]};
     border: 1px solid {accent.darker(115).name()}; border-radius: 4px; padding: 5px 16px;

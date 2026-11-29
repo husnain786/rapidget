@@ -526,8 +526,10 @@ class MainWindow(QMainWindow):
         check.setChecked(delete_file)
         box.setCheckBox(check)
         remove = box.addButton("Remove", QMessageBox.ButtonRole.DestructiveRole)
+        remove.setProperty("primary", True)
+        remove.style().polish(remove)
         box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(remove)
         box.exec()
         if box.clickedButton() is remove:
             for it in items:
