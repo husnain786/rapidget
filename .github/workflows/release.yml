@@ -96,9 +96,12 @@ jobs:
     runs-on: ubuntu-latest
     # Same Ubuntu as the users, so the bundled .so files and .pyc match their Python
     container: ubuntu:26.04
+    outputs:
+      apt: ${{ steps.apt.outcome == 'success' }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      HAS_APT_KEY: ${{ secrets.APT_SIGNING_KEY != '' }}
     steps:
       - name: Install build tools
         run: |
@@ -137,6 +140,8 @@ jobs:
             --title "RapidGet ${GITHUB_REF_NAME#v}" --generate-notes
 
       - name: Build APT repository
+        id: apt
+        if: env.HAS_APT_KEY == 'true'
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
         run: |
@@ -149,11 +154,13 @@ jobs:
           tools/build_apt_repo.sh site debs/*.deb
 
       - uses: actions/upload-pages-artifact@v4
+        if: steps.apt.outcome == 'success'
         with:
           path: site
 
   deploy:
     needs: build
+    if: needs.build.outputs.apt == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
