@@ -2,6 +2,25 @@
 
 A personal IDM-style download manager for Ubuntu (GNOME), written in Python + Qt 6 (PySide6).
 
+![RapidGet main window](docs/screenshots/main-window.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/video-popup.png" alt="Download Video window"></td>
+    <td><img src="docs/screenshots/download-popup.png" alt="Download File Info window"></td>
+  </tr>
+  <tr>
+    <td align="center">Pick a video quality or audio only</td>
+    <td align="center">Every browser download asks first</td>
+  </tr>
+</table>
+
+<details>
+<summary>Dark mode</summary>
+
+![RapidGet main window in dark mode](docs/screenshots/main-window-dark.png)
+</details>
+
 ## Features
 - **Multi-connection downloads**: each file is split into up to 32 parts that download in
   parallel. When a part finishes early it takes over half of the slowest remaining part.
@@ -36,13 +55,27 @@ Then open **RapidGet** from the app menu. The installer also pins it to the dock
 quietly in the background at every login (turn that off in Preferences → *Start at login*).
 
 ### Browser extension (Chrome or Brave)
-1. Open `chrome://extensions` (or `brave://extensions`).
-2. Turn on **Developer mode** (top-right).
-3. Click **Load unpacked** and pick the `extension/` folder in this project.
-4. Optional: pin it (puzzle icon). The popup has on/off switches and *Reset video button position*.
+The extension adds the video download button and sends browser downloads to RapidGet. It is not on
+the Chrome Web Store, so you load it by hand once:
 
-After changing the extension's files, click the ↻ reload icon on its card in `chrome://extensions`
-and refresh open tabs.
+1. Find the extension folder. It comes with RapidGet:
+
+   | How you installed RapidGet | Extension folder |
+   |---|---|
+   | `.deb` package | `/opt/rapidget/extension` |
+   | Windows installer | `%LOCALAPPDATA%\Programs\RapidGet\extension` |
+   | From source (`install.sh`) | the `extension` folder in this project |
+
+   In RapidGet, the **Extension** button on the toolbar shows the same folder with a **Copy** button.
+2. Open `chrome://extensions` in Chrome (or `brave://extensions` in Brave).
+3. Turn on **Developer mode** with the switch in the top-right corner.
+4. Click **Load unpacked** and choose the extension folder from step 1.
+5. **RapidGet Integration** now shows in the list. Pin it from the puzzle icon if you like. Its popup
+   has on/off switches and *Reset video button position*.
+6. Refresh any tabs that were already open.
+
+Keep the folder where it is: Chrome loads the extension from it every time it starts. After an update
+of RapidGet, click the ↻ reload icon on the RapidGet Integration card in `chrome://extensions`.
 
 ## How it fits together
 ```
